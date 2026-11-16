@@ -23,10 +23,15 @@ mobile/node_modules/
 
 # Expo / React Native build output
 mobile/.expo/
+mobile/.expo-validation/
 mobile/.web-build/
 mobile/dist/
 mobile/build/
 mobile/coverage/
+
+# Local reports and generated artifacts
+output/
+tmp/
 
 # Environment / secrets
 .env
