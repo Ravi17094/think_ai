@@ -6,11 +6,16 @@
 // require time). Kept out of the default, DB-less suite; run `npm run test:routes`.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const jwt = require("jsonwebtoken");
 const request = require("supertest");
 
 const app = require("./app");
 
-const USER = { "x-user-id": "u1" };
+const loginToken = jwt.sign(
+    { id: "u1", email: "learner@example.test", role: "Learner" },
+    process.env.ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || "fallback_secret"
+);
+const USER = { authorization: `Bearer ${loginToken}` };
 
 const GET_ENDPOINTS = [
     ["/api/discussions?page=1&limit=10", "data"],
