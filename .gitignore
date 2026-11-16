@@ -23,10 +23,20 @@ mobile/node_modules/
 
 # Expo / React Native build output
 mobile/.expo/
+mobile/.expo-validation/
 mobile/.web-build/
 mobile/dist/
 mobile/build/
 mobile/coverage/
+
+# Local reports and generated artifacts
+output/
+tmp/
+PROJECT_REVIEW_RAVI_TEJA.md
+backend/DAY3_RAVI_TEJA_*.md
+mobile/DAY4_RAVI_TEJA_*.md
+mobile/DAY6_RAVI_TEJA_*.md
+mobile/DAY4_INTEGRATION_HANDOFF.md
 
 # Environment / secrets
 .env

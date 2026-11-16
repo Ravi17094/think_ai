@@ -6,6 +6,7 @@
 // suite and run via `npm run test:routes`.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const jwt = require("jsonwebtoken");
 const request = require("supertest");
 
 // Stub the Postgres-backed service so this test never touches a database.
@@ -20,11 +21,16 @@ liveService.joinSession = async (sessionId, user) => ({
 liveService.getMessages = async () => [];
 
 const app = require("./app");
+const loginToken = jwt.sign(
+    { id: "u1", email: "learner@example.test", role: "Learner" },
+    process.env.ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || "fallback_secret"
+);
+const AUTH = { authorization: `Bearer ${loginToken}` };
 
 test("POST /api/live-studio/sessions/:id/join is mounted", async () => {
     const res = await request(app)
         .post("/api/live-studio/sessions/s1/join")
-        .set("x-user-id", "u1")
+        .set(AUTH)
         .send({});
 
     assert.equal(res.status, 200);
@@ -35,7 +41,7 @@ test("POST /api/live-studio/sessions/:id/join is mounted", async () => {
 test("the live-studio messages endpoint is mounted (full forum slice)", async () => {
     const res = await request(app)
         .get("/api/live-studio/sessions/s1/messages")
-        .set("x-user-id", "u1");
+        .set(AUTH);
 
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
@@ -44,7 +50,7 @@ test("the live-studio messages endpoint is mounted (full forum slice)", async ()
 test("an unknown live-studio sub-route still 404s", async () => {
     const res = await request(app)
         .post("/api/live-studio/sessions/s1/nope")
-        .set("x-user-id", "u1")
+        .set(AUTH)
         .send({});
 
     assert.equal(res.status, 404);
