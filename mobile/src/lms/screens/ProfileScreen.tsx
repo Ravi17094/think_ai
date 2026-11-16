@@ -2,6 +2,7 @@ import { useLearnerProfile } from "@/hooks/useLearnerProfile";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { AppButton } from "@/components/common/AppButton";
+import { signOut } from "@/api/session";
 import type { ScreenProps } from "@/navigation/types";
 import { palette } from "@/theme/tokens";
 import { lmsApi } from "../api";
@@ -75,6 +76,7 @@ export function LearnerProfileScreen({
           ))}
         </>
       ) : null}
+      <AppButton title="Sign out" variant="secondary" onPress={() => void signOut()} />
     </Screen>
   );
 }

@@ -12,6 +12,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AppButton } from "@/components/common/AppButton";
+import { AppIcon, screenIcon } from "@/components/common/AppIcon";
 import { palette } from "@/theme/tokens";
 import { login } from "./api";
 import { useLms } from "./LmsProvider";
@@ -173,7 +174,7 @@ export function Screen({
     };
   }, [navigation, resetScroll]);
   return (
-    <SafeAreaView edges={["left", "right", "bottom"]} style={styles.screen}>
+    <SafeAreaView edges={session.token ? ["left", "right"] : ["left", "right", "bottom"]} style={styles.screen}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}

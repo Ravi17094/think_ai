@@ -1,15 +1,13 @@
 const sgMail = require('@sendgrid/mail');
-const twilio = require('twilio');
 require('dotenv').config();
 
 // Configure SendGrid API Key
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+if (process.env.SENDGRID_API_KEY) {
+  sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+}
 
 // Configure Twilio Client
-const twilioClient = twilio(
-  process.env.TWILIO_ACCOUNT_SID, 
-  process.env.TWILIO_AUTH_TOKEN
-);
+let twilioClient;
 
 // Pure template helpers are kept separate from delivery so they can be reused
 // by the queue worker and safely previewed or tested without email credentials.
@@ -57,6 +55,12 @@ async function sendTestEmail(toEmail) {
 
 // Function to send a test SMS via Twilio
 async function sendTestSMS(toPhone) {
+  if (!twilioClient) {
+    twilioClient = require('twilio')(
+      process.env.TWILIO_ACCOUNT_SID,
+      process.env.TWILIO_AUTH_TOKEN
+    );
+  }
   return twilioClient.messages.create({
     body: "Janadeep's Twilio SMS notification.",
     from: process.env.TWILIO_PHONE_NUM,

@@ -1,4 +1,5 @@
 import { getSession, restoreSession } from './session';
+import { DEPLOYMENT_API } from '@/lms/deployment';
 
 /**
  * Minimal `fetch` transport for Pages 6–10.
