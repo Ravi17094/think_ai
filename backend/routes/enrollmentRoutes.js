@@ -15,14 +15,6 @@ const {
     updateEnrollment,
     deleteEnrollment
 } = require("../controllers/enrollmentController");
-const { createSession, getSessionById, updateSession, deleteSession } = require("../controllers/sessionController");
-
-const {
-    createSession,
-    getSessionById,
-    updateSession,
-    deleteSession
-} = require("../controllers/sessionController");
 
 /**
  * @swagger

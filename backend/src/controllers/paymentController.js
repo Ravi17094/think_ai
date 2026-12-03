@@ -190,10 +190,9 @@ function generateReceipt(req, res) {
     });
 }
 
-module.exports = { validateDiscount, generateReceipt };
 const crypto = require('crypto');
 
-exports.createIntent = async (req, res, next) => {
+const createIntent = async (req, res, next) => {
   try {
     const { amount, currency } = req.body;
     
@@ -215,7 +214,7 @@ exports.createIntent = async (req, res, next) => {
   }
 };
 
-exports.handleWebhook = async (req, res, next) => {
+const handleWebhook = async (req, res, next) => {
   try {
     const event = req.body;
 
@@ -237,4 +236,6 @@ module.exports = {
     handleStripeWebhook,
     handleRazorpayWebhook,
     confirmPayment,
+    createIntent,
+    handleWebhook,
 };
