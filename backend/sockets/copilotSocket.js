@@ -126,7 +126,7 @@ async function handleAsk(nsp, socket, payload, ack) {
         });
         const summary = {
             tokenCount: result.tokenCount,
-            latencyMs: result.latencyMs,
+            latencyMs: Math.max(result.latencyMs, Date.now() - started),
             firstTokenLatencyMs: result.firstTokenLatencyMs,
         };
         const final = sessionStore.finish(sessionId, summary);
