@@ -197,6 +197,14 @@ export function ProfileScreen({ navigation }: ScreenProps<'Profile'>) {
           <View style={styles.linkCard}>
             <Pressable
               accessibilityRole="button"
+              onPress={() => navigation.navigate('LearnerProfile')}
+              style={styles.linkRow}
+              testID="profile-assessment-results">
+              <Text style={styles.linkLabel}>Assessment results</Text>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
               onPress={() => navigation.navigate('MyLearning')}
               style={styles.linkRow}
               testID="profile-my-learning">
