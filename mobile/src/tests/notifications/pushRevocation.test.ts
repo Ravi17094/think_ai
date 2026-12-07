@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { waitFor } from '@testing-library/react-native';
 
 const mockGetExpoPushTokenAsync = jest.fn(async () => ({ data: 'ExpoPushToken[device-1]' }));
 const mockGetPermissionsAsync = jest.fn(async () => ({ status: 'granted' }));
@@ -72,4 +73,31 @@ test('reports a backend registration failure and permits a later retry', async (
   mockApiData.mockRejectedValueOnce(new Error('offline'));
   await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'failed' });
   await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'registered', token: 'ExpoPushToken[device-1]' });
+});
+
+test('sign-out cancels registration still waiting for a device token', async () => {
+  let resolveToken!: (value: { data: string }) => void;
+  mockGetExpoPushTokenAsync.mockReturnValueOnce(new Promise(resolve => { resolveToken = resolve; }));
+  const registering = registerPushNotificationsWithStatus();
+  await waitFor(() => expect(mockGetExpoPushTokenAsync).toHaveBeenCalled());
+  const signingOut = unregisterPushNotifications();
+  resolveToken({ data: 'ExpoPushToken[device-1]' });
+  await signingOut;
+  expect(await registering).toEqual({ status: 'failed' });
+  expect(mockApiData).not.toHaveBeenCalled();
+});
+
+test('sign-out revokes after an already-sent registration finishes', async () => {
+  let completePut!: (value: { id: number }) => void;
+  mockApiData.mockReturnValueOnce(new Promise(resolve => { completePut = resolve; }));
+  const registering = registerPushNotificationsWithStatus();
+  await waitFor(() => expect(mockApiData).toHaveBeenCalled());
+  const signingOut = unregisterPushNotifications();
+  expect(mockApiRequest).not.toHaveBeenCalled();
+  completePut({ id: 1 });
+  await expect(registering).resolves.toEqual({ status: 'failed' });
+  await expect(signingOut).resolves.toBe(true);
+  expect(mockApiRequest).toHaveBeenCalledWith('/notifications/device-token', {
+    method: 'DELETE', body: { expoPushToken: 'ExpoPushToken[device-1]' },
+  });
 });

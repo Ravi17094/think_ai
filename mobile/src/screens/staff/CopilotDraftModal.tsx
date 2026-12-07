@@ -5,6 +5,7 @@ import { CopilotFeedback } from './CopilotFeedback';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { radii, spacing, typography, type Palette } from '@/theme/tokens';
 import { useThemedStyles } from '@/theme/useThemedStyles';
+import { formatCopilotDraft } from './formatCopilotDraft';
 
 type DraftType = 'mcq' | 'prompt' | 'outline';
 type DraftResponse = { draft: unknown; raw?: string; aiDrafted: boolean; responseId?: string };
@@ -47,7 +48,7 @@ export function CopilotDraftModal() {
     try {
       const result = await apiData<DraftResponse>('/copilot/generate', { method: 'POST', body: { topic: requestedTopic, contentType: requestedKind } });
       if (!result.aiDrafted || (result.draft == null && !result.raw?.trim())) throw new Error('The server returned an empty draft.');
-      setDraft(result.draft == null ? result.raw! : typeof result.draft === 'string' ? result.draft : JSON.stringify(result.draft, null, 2));
+      setDraft(result.draft == null ? result.raw! : formatCopilotDraft(result.draft, requestedKind));
       setDraftSource({ topic: requestedTopic, contentType: requestedKind });
       setNotice('');
       setResponseId(result.responseId ?? null);

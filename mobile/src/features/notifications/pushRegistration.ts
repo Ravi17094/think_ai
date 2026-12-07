@@ -10,6 +10,9 @@ const PUSH_TOKEN_KEY = 'thinkz_push_token';
 
 let notificationsModule: NotificationsModule | null = null;
 let notificationHandlerInstalled = false;
+let registrationGeneration = 0;
+let cleanupInProgress = false;
+const pendingRegistrations = new Set<Promise<unknown>>();
 
 /** Expo Go on a physical Android device cannot register for remote push. */
 export function isExpoGo(): boolean {
@@ -55,7 +58,10 @@ type PushRegistrationResult =
 
 /** Requests permission and stores the physical-device token on the LMS API. */
 export async function registerPushNotificationsWithStatus(): Promise<PushRegistrationResult> {
+  const generation = registrationGeneration;
+  const cancelled = () => cleanupInProgress || generation !== registrationGeneration;
   try {
+    if (cancelled()) return { status: 'failed' };
     if (!canUseRemotePush() || !Device.isDevice) return { status: 'unsupported' };
 
     const Notifications = loadNotifications();
@@ -73,12 +79,22 @@ export async function registerPushNotificationsWithStatus(): Promise<PushRegistr
     }
 
     const token = await getDevicePushToken(Notifications);
-
-    await apiData('/notifications/device-token', {
+    if (cancelled()) return { status: 'failed' };
+    // Remember the token before the network request so sign-out can revoke it
+    // even if registration and sign-out overlap.
+    await AsyncStorage.setItem(PUSH_TOKEN_KEY, token);
+    if (cancelled()) return { status: 'failed' };
+    // Bound how long an in-flight request can delay sign-out on a lost network.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const registration = apiData('/notifications/device-token', {
       method: 'PUT',
       body: { expoPushToken: token, platform: Platform.OS },
+      signal: controller.signal,
     });
-    await AsyncStorage.setItem(PUSH_TOKEN_KEY, token).catch(() => undefined);
+    pendingRegistrations.add(registration);
+    try { await registration; } finally { clearTimeout(timeout); pendingRegistrations.delete(registration); }
+    if (cancelled()) return { status: 'failed' };
     return { status: 'registered', token };
   } catch {
     return { status: 'failed' };
@@ -109,6 +125,19 @@ async function getDevicePushToken(
  * sign-out (or the next launch) can retry; the local session still clears.
  */
 export async function unregisterPushNotifications(): Promise<boolean> {
+  registrationGeneration += 1;
+  cleanupInProgress = true;
+  try {
+    // Any PUT already sent must finish before DELETE; otherwise it can restore
+    // a signed-out account's registration after revocation.
+    await Promise.allSettled([...pendingRegistrations]);
+    return await revokePushNotifications();
+  } finally {
+    cleanupInProgress = false;
+  }
+}
+
+async function revokePushNotifications(): Promise<boolean> {
   if (!canUseRemotePush()) return false;
 
   let token = await AsyncStorage.getItem(PUSH_TOKEN_KEY).catch(() => null);
