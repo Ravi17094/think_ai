@@ -67,16 +67,16 @@ export async function registerPushNotificationsWithStatus(): Promise<PushRegistr
     const Notifications = loadNotifications();
     if (!Notifications) return { status: 'unsupported' };
 
-    const current = await Notifications.getPermissionsAsync();
-    const final = current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
-    if (final.status !== 'granted') return { status: 'permission-denied' };
-
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
         name: 'Default',
         importance: Notifications.AndroidImportance.DEFAULT,
       });
     }
+
+    const current = await Notifications.getPermissionsAsync();
+    const final = current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
+    if (final.status !== 'granted') return { status: 'permission-denied' };
 
     const token = await getDevicePushToken(Notifications);
     if (cancelled()) return { status: 'failed' };

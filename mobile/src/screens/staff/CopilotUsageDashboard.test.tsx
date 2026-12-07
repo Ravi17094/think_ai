@@ -37,3 +37,14 @@ test('applies a custom UTC date range to the statistics', async () => {
   fireEvent.press(screen.getByText('Apply date range'));
   await waitFor(() => expect(apiData).toHaveBeenCalledWith('/admin/copilot-analytics/usage-summary', { query: { from: '2026-12-01', to: '2026-12-02' } }));
 });
+
+test('rejects impossible dates without requesting a new report', async () => {
+  (apiData as jest.Mock).mockReset().mockResolvedValue({ periodDays: 30, activeUsers: { day: 0, week: 0, month: 0 }, latencyTrend: [], feedbackTrend: [], completedResponses: [] });
+  render(<CopilotUsageDashboard />);
+  await waitFor(() => expect(screen.getByText('Apply date range')).toBeTruthy());
+  fireEvent.changeText(screen.getByLabelText('From date (YYYY-MM-DD UTC)'), '2026-02-30');
+  fireEvent.changeText(screen.getByLabelText('To date (YYYY-MM-DD UTC)'), '2026-03-01');
+  fireEvent.press(screen.getByText('Apply date range'));
+  expect(screen.getByText('Enter valid dates in YYYY-MM-DD format.')).toBeTruthy();
+  expect(apiData).toHaveBeenCalledTimes(1);
+});

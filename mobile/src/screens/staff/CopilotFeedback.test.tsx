@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { CopilotFeedback } from './CopilotFeedback';
+import { Platform, ToastAndroid } from 'react-native';
 
 test('shows feedback buttons', () => {
   render(<CopilotFeedback responseId="response-1" onSubmit={jest.fn()} />);
@@ -12,6 +13,22 @@ test('submits a positive rating and confirms', async () => {
   await waitFor(() => expect(screen.getByText('Thank you for your feedback.')).toBeTruthy());
   expect(submit).toHaveBeenCalledWith({ responseId: 'response-1', rating: 'up' });
   expect(screen.queryByText('Thumbs up')).toBeNull();
+});
+test('shows an Android toast once after feedback is accepted', async () => {
+  const original = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  const toast = jest.spyOn(ToastAndroid, 'show').mockImplementation(() => undefined);
+  try {
+    const submit = jest.fn().mockResolvedValue(undefined);
+    const view = render(<CopilotFeedback responseId="response-1" onSubmit={submit} />);
+    fireEvent.press(screen.getByText('Thumbs up'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Thank you for your feedback.', ToastAndroid.SHORT));
+    view.rerender(<CopilotFeedback responseId="response-1" onSubmit={submit} />);
+    expect(toast).toHaveBeenCalledTimes(1);
+  } finally {
+    toast.mockRestore();
+    if (original) Object.defineProperty(Platform, 'OS', original);
+  }
 });
 test('negative rating accepts an optional comment', async () => {
   const submit = jest.fn().mockResolvedValue(undefined);

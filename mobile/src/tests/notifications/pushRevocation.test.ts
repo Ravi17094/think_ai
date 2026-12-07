@@ -1,9 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { waitFor } from '@testing-library/react-native';
+import { Platform } from 'react-native';
 
 const mockGetExpoPushTokenAsync = jest.fn(async () => ({ data: 'ExpoPushToken[device-1]' }));
 const mockGetPermissionsAsync = jest.fn(async () => ({ status: 'granted' }));
 const mockRequestPermissionsAsync = jest.fn(async () => ({ status: 'granted' }));
+const mockSetNotificationChannelAsync = jest.fn(async () => undefined);
 const mockApiData = jest.fn(async (_path?: unknown, _options?: unknown) => ({ id: 1 }));
 const mockApiRequest = jest.fn(async (_path?: unknown, _options?: unknown) => ({
   success: true,
@@ -20,7 +22,7 @@ jest.mock('expo-notifications', () => ({
   setNotificationHandler: jest.fn(),
   getPermissionsAsync: () => mockGetPermissionsAsync(),
   requestPermissionsAsync: () => mockRequestPermissionsAsync(),
-  setNotificationChannelAsync: jest.fn(),
+  setNotificationChannelAsync: mockSetNotificationChannelAsync,
   getExpoPushTokenAsync: () => mockGetExpoPushTokenAsync(),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   AndroidImportance: { DEFAULT: 3 },
@@ -67,6 +69,19 @@ test('reports denied permission without registering a device', async () => {
   mockRequestPermissionsAsync.mockResolvedValueOnce({ status: 'denied' });
   await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'permission-denied' });
   expect(mockApiData).not.toHaveBeenCalled();
+});
+
+test('creates the Android notification channel before requesting permission', async () => {
+  const original = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  try {
+    mockGetPermissionsAsync.mockResolvedValueOnce({ status: 'undetermined' });
+    await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'registered', token: 'ExpoPushToken[device-1]' });
+    expect(mockSetNotificationChannelAsync).toHaveBeenCalled();
+    expect(mockSetNotificationChannelAsync.mock.invocationCallOrder[0]).toBeLessThan(mockRequestPermissionsAsync.mock.invocationCallOrder[0]!);
+  } finally {
+    if (original) Object.defineProperty(Platform, 'OS', original);
+  }
 });
 
 test('reports a backend registration failure and permits a later retry', async () => {

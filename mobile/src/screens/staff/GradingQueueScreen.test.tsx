@@ -65,6 +65,78 @@ test('keeps each submission protected while its own AI suggestion is pending', a
   expect(screen.getByLabelText('AI suggestion for Second').props.value).toBe('Second suggestion');
 });
 
+test('does not refresh the queue while an AI suggestion is pending', async () => {
+  let finish!: (value: { hint: string }) => void;
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockReset().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true);
+  fireEvent.press(screen.getByText('Refresh queue'));
+  expect(getGradingQueue).toHaveBeenCalledTimes(1);
+  await act(async () => { finish({ hint: 'Review the return value.' }); });
+  expect(screen.getByLabelText('AI suggestion for Learner').props.value).toBe('Review the return value.');
+});
+
+test('blocks edits during a refresh and clears stale selection when it completes', async () => {
+  let finish!: (value: unknown[]) => void;
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValueOnce([row]).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  fireEvent.press(screen.getByText('Learner'));
+  expect(screen.getByText('Save selected (1)')).toBeTruthy();
+  fireEvent.press(screen.getByText('Refresh queue'));
+  expect(screen.getByLabelText('Score for Learner').props.editable).toBe(false);
+  fireEvent.press(screen.getByText('Save grade'));
+  expect(gradeSubmission).not.toHaveBeenCalled();
+  await act(async () => { finish([row]); });
+  expect(screen.getByText('Save selected (0)')).toBeTruthy();
+  expect(screen.getByLabelText('Score for Learner').props.editable).toBe(true);
+});
+
+test('refresh asks before discarding unsaved score and feedback edits', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Saved feedback', codingAnswers: [] };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValue([row]);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.changeText(screen.getByLabelText('Score for Learner'), '8');
+    fireEvent.changeText(screen.getByPlaceholderText('Feedback for learner'), 'Unsaved feedback');
+    fireEvent.press(screen.getByText('Refresh queue'));
+    expect(alert).toHaveBeenCalledWith('Discard unsaved changes?', expect.any(String), expect.any(Array));
+    expect(getGradingQueue).toHaveBeenCalledTimes(1);
+    const buttons = alert.mock.calls[0]?.[2];
+    expect(buttons?.find(button => button.text === 'Keep editing')?.style).toBe('cancel');
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('8');
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Unsaved feedback');
+    await act(async () => { buttons?.find(button => button.text === 'Discard and refresh')?.onPress?.(); });
+    await flushAllPendingWork();
+    expect(getGradingQueue).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('5');
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Saved feedback');
+  } finally { alert.mockRestore(); }
+});
+
+test('failed refresh preserves edits even after discard was confirmed', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [] };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValueOnce([row]).mockRejectedValueOnce(new Error('offline'));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.changeText(screen.getByLabelText('Score for Learner'), '8');
+    fireEvent.press(screen.getByText('Refresh queue'));
+    const buttons = alert.mock.calls[0]?.[2];
+    await act(async () => { buttons?.find(button => button.text === 'Discard and refresh')?.onPress?.(); });
+    await flushAllPendingWork();
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('8');
+    expect(screen.getByText('Could not load submissions.')).toBeTruthy();
+  } finally { alert.mockRestore(); }
+});
+
 test('a TA reviews and edits AI feedback before saving it with the AI flag', async () => {
   const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
   (getGradingQueue as jest.Mock).mockResolvedValue([row]);

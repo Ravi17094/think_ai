@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { Platform, Text, ToastAndroid, View } from 'react-native';
 import { AppButton } from '@/components/common/AppButton';
 import { Field, Message, useLmsStyles } from '@/lms/ui';
 
@@ -23,6 +23,12 @@ export function CopilotFeedback({ responseId, onSubmit }: Props) {
     responseRef.current = responseId; busyRef.current = false; generationRef.current += 1;
     setCommentOpen(false); setComment(''); setBusy(false); setSubmitted(false); setError('');
   }, [responseId]);
+
+  useEffect(() => {
+    if (submitted && Platform.OS === 'android') {
+      ToastAndroid.show('Thank you for your feedback.', ToastAndroid.SHORT);
+    }
+  }, [submitted]);
 
   async function send(rating: Feedback['rating']) {
     if (busyRef.current || submitted || !responseId) return;

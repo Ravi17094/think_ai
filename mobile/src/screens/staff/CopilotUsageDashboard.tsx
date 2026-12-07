@@ -6,6 +6,7 @@ import { Card, Field, useLmsStyles } from '@/lms/ui';
 import { exportCopilotUsage, type UsagePeriod } from './copilotUsageExport';
 import { CopilotLatencyChart } from './CopilotLatencyChart';
 import { CopilotFeedbackTrendChart } from './CopilotFeedbackTrendChart';
+import { validateCopilotDateRange } from './validateCopilotDateRange';
 
 type Usage = { periodDays: number; rangeFrom?: string; rangeTo?: string; activeUsers: { day: number; week: number; month: number }; latencyTrend: Array<{ day: string; feature: string; measuredCount: number; averageLatencyMs: number }>; feedbackTrend: Array<{ day: string; up: number; down: number; positivePercent: number }>; completedResponses: Array<{ feature: string; count: number; measuredLatencyCount: number; averageLatencyMs: number | null; promptTokens: number | null; promptTokenSamples: number; completionTokens: number | null; completionTokenSamples: number }> };
 export function CopilotUsageDashboard() {
@@ -38,7 +39,12 @@ export function CopilotUsageDashboard() {
     <View style={styles.row}>{[7, 30, 90].map(value => <AppButton key={value} title={`${value} days`} variant="secondary" disabled={loading || ('days' in period && period.days === value)} onPress={() => setPeriod({ days: value })} />)}</View>
     <Field label="From date (YYYY-MM-DD UTC)" value={from} onChangeText={setFrom} placeholder="YYYY-MM-DD" />
     <Field label="To date (YYYY-MM-DD UTC)" value={to} onChangeText={setTo} placeholder="YYYY-MM-DD" />
-    <AppButton title="Apply date range" disabled={loading} onPress={() => setPeriod({ from: from.trim(), to: to.trim() })} variant="secondary" />
+    <AppButton title="Apply date range" disabled={loading} onPress={() => {
+      const start = from.trim(); const end = to.trim();
+      const error = validateCopilotDateRange(start, end);
+      if (error) { setRangeError(error); return; }
+      setPeriod({ from: start, to: end });
+    }} variant="secondary" />
     {rangeError ? <Text style={styles.error} accessibilityRole="alert">{rangeError}</Text> : null}
     {usage.completedResponses.map(row => <View key={row.feature}><Text style={styles.text}>{row.feature}: {row.count} responses {usage.rangeFrom && usage.rangeTo ? `from ${usage.rangeFrom} to ${usage.rangeTo} UTC` : `in ${usage.periodDays} days`}{typeof row.averageLatencyMs === 'number' ? ` · ${row.averageLatencyMs} ms average (${row.measuredLatencyCount} measured)` : ' · latency unavailable'}</Text><Text style={styles.muted}>Reported or estimated tokens: {row.promptTokens == null ? 'input unavailable' : `${row.promptTokens} input (${row.promptTokenSamples} recorded)`} · {row.completionTokens == null ? 'output unavailable' : `${row.completionTokens} output (${row.completionTokenSamples} recorded)`}</Text></View>)}
     <Text style={styles.heading}>Daily latency (UTC)</Text>
