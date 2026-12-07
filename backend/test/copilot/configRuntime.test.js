@@ -61,6 +61,21 @@ test('all callers receive updated settings when a read overlaps invalidation', a
   assert.deepEqual(results.map(result => result.enabledContentTypes), [[], []]);
   assert.equal(calls, 2);
 });
+test('callers retry when an invalidated in-flight read fails', async () => {
+  let rejectOld; let calls = 0;
+  const runtime = createConfigRuntime({ defaults: defaults(), store: { read: async () => {
+    calls++;
+    if (calls === 1) return new Promise((_, reject) => { rejectOld = reject; });
+    return { ...defaults(), enabledContentTypes: [] };
+  } } });
+  const beforeSave = runtime.read();
+  runtime.invalidate();
+  const afterSave = runtime.read();
+  rejectOld(new Error('superseded read failed'));
+  const results = await Promise.all([beforeSave, afterSave]);
+  assert.deepEqual(results.map(result => result.enabledContentTypes), [[], []]);
+  assert.equal(calls, 2);
+});
 test('invalid refresh periods and defaults are rejected', () => {
   assert.throws(() => createConfigRuntime({ store: {}, defaults: defaults(), refreshMs: 60001 }), /refresh/);
   assert.throws(() => createConfigRuntime({ store: {}, defaults: {} }), /default/);
