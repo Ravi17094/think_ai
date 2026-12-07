@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
 
 import { GuidedTourOverlay } from '@/features/onboarding/components/GuidedTourOverlay';
 import { setOnboardingCompleted } from '@/features/onboarding/utils/onboardingStorage';
@@ -17,7 +16,6 @@ type Step = 'carousel' | 'role' | 'tour';
 export function OnboardingFlowScreen({ onFinish }: Props) {
   const [step, setStep] = useState<Step>('carousel');
   const [selectedRole, setSelectedRole] = useState<UserRole | null>(null);
-  const navigation = useNavigation<any>();
 
   const handleCarouselComplete = useCallback(() => {
     setStep('role');
@@ -34,7 +32,7 @@ export function OnboardingFlowScreen({ onFinish }: Props) {
     setStep('tour');
   }, []);
 
- const handleTourDismiss = useCallback(async () => {
+  const handleTourDismiss = useCallback(async () => {
     try {
       if (typeof setOnboardingCompleted === 'function') {
         await setOnboardingCompleted();
@@ -42,13 +40,8 @@ export function OnboardingFlowScreen({ onFinish }: Props) {
     } catch (e) {
       console.warn('Failed to save onboarding state:', e);
     }
-    if (typeof onFinish === 'function') {
-      onFinish();
-    } else {
-      const targetScreen = selectedRole === 'admin' ? 'AdminHome' : 'LearnerDashboard';
-      navigation.replace(targetScreen);
-    }
-  }, [onFinish, navigation, selectedRole]);
+    onFinish();
+  }, [onFinish]);
 
   return (
     <View style={{ flex: 1 }}>
