@@ -2,12 +2,16 @@ import { useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { apiData, apiRequest } from '@/api/http';
 import { CopilotFeedback } from './CopilotFeedback';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { radii, spacing, typography, type Palette } from '@/theme/tokens';
+import { useThemedStyles } from '@/theme/useThemedStyles';
 
 type DraftType = 'mcq' | 'prompt' | 'outline';
 type DraftResponse = { draft: unknown; raw?: string; aiDrafted: boolean; responseId?: string };
 type SavedDraft = { id: number; topic: string; contentType: DraftType; content: string };
 
 export function CopilotDraftModal() {
+  const styles = useThemedStyles(createStyles);
   const [visible, setVisible] = useState(false);
   const [topic, setTopic] = useState('');
   const [kind, setKind] = useState<DraftType>('mcq');
@@ -53,12 +57,13 @@ export function CopilotDraftModal() {
   return <>
     <Pressable onPress={() => { setVisible(true); void loadDrafts(); }} accessibilityRole="button" style={styles.button}><Text style={styles.text}>Generate content with Copilot</Text></Pressable>
     <Modal visible={visible} animationType="slide" onRequestClose={() => setVisible(false)}>
+      <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
         <Text style={styles.title} accessibilityRole="header">AI content draft</Text>
         <Text style={styles.text}>Topic</Text>
         <TextInput value={topic} onChangeText={value => { setTopic(value); setNotice(''); }} editable={!loading && !saving} maxLength={300} accessibilityLabel="Topic" style={styles.input} />
         <Text style={styles.text}>Content type</Text>
-        <View style={styles.row}>{(['mcq', 'prompt', 'outline'] as const).map((item) => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: kind === item }} disabled={loading || saving} onPress={() => { setKind(item); setNotice(''); }} style={[styles.button, kind === item && styles.selected]}><Text style={styles.text}>{item.toUpperCase()}</Text></Pressable>)}</View>
+        <View style={styles.row}>{(['mcq', 'prompt', 'outline'] as const).map((item) => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: kind === item }} disabled={loading || saving} onPress={() => { setKind(item); setNotice(''); }} style={[styles.button, kind === item && styles.selected]}><Text style={[styles.text, kind === item && styles.selectedText]}>{item.toUpperCase()}</Text></Pressable>)}</View>
         <Pressable onPress={() => void generate()} disabled={loading || saving} style={styles.button} accessibilityRole="button"><Text style={styles.text}>{draft ? 'Regenerate draft' : 'Generate draft'}</Text></Pressable>
         {loading ? <ActivityIndicator accessibilityLabel="Generating draft" /> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
@@ -69,7 +74,8 @@ export function CopilotDraftModal() {
         {savedDrafts.map((item) => <Pressable key={item.id} accessibilityRole="button" disabled={loading || saving} style={styles.button} onPress={() => { setTopic(item.topic); setKind(item.contentType); setDraft(item.content); setDraftSource({ topic: item.topic, contentType: item.contentType }); setResponseId(null); setNotice('Loaded private AI draft.'); }}><Text style={styles.text}>{item.topic} ({item.contentType})</Text></Pressable>)}
         <Pressable onPress={() => setVisible(false)} accessibilityRole="button" style={styles.button}><Text style={styles.text}>Close</Text></Pressable>
       </ScrollView>
+      </SafeAreaView>
     </Modal>
   </>;
 }
-const styles = StyleSheet.create({ container: { padding: 24, gap: 14, backgroundColor: '#10172A', flexGrow: 1 }, title: { color: '#fff', fontSize: 22, fontWeight: '700' }, text: { color: '#fff' }, input: { color: '#fff', borderColor: '#8994ad', borderWidth: 1, borderRadius: 8, padding: 12 }, editor: { minHeight: 200, textAlignVertical: 'top' }, row: { flexDirection: 'row', gap: 8 }, button: { backgroundColor: '#344568', padding: 12, borderRadius: 8 }, selected: { backgroundColor: '#286a81' }, error: { color: '#ff8989' } });
+const createStyles = (palette: Palette) => StyleSheet.create({ safe: { flex: 1, backgroundColor: palette.background }, container: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md, backgroundColor: palette.background, flexGrow: 1 }, title: { ...typography.title, color: palette.textPrimary }, text: { ...typography.body, color: palette.textPrimary }, input: { ...typography.body, color: palette.textPrimary, backgroundColor: palette.surface, borderColor: palette.border, borderWidth: 1, borderRadius: radii.md, minHeight: 48, padding: spacing.sm }, editor: { minHeight: 200, textAlignVertical: 'top' }, row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }, button: { backgroundColor: palette.surfaceMuted, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderRadius: radii.pill, minHeight: 48, justifyContent: 'center' }, selected: { backgroundColor: palette.brand }, selectedText: { color: palette.textOnBrand }, error: { ...typography.caption, color: palette.danger } });

@@ -285,7 +285,7 @@ const createStyles = (palette: Palette) =>
     },
     avatarLabel: {
       ...typography.title,
-      color: palette.textInverse,
+      color: palette.textOnBrand,
     },
     identityText: {
       flex: 1,
