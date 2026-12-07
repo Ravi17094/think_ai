@@ -80,6 +80,9 @@ export function LearnerProfileScreen({
               <Text style={styles.muted}>
                 {new Date(item.at).toLocaleString()}
               </Text>
+              {item.type === 'assessment' && item.attemptId != null && item.assessmentId != null ? (
+                <AppButton title="View assessment result" variant="secondary" onPress={() => navigation.navigate('AssessmentResults', { attemptId: item.attemptId!, assessmentId: item.assessmentId! })} />
+              ) : null}
             </Card>
           ))}
         </>
