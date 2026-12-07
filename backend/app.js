@@ -237,6 +237,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/sessions", sessionRoutes);
 // RBAC matrix admin API (J-04). Mounted before the other /api/admin routers.
 app.use("/api/admin/rbac", require("./routes/adminRbacRoutes"));
+app.use("/api/admin/copilot-analytics", require("./routes/adminCopilotFeedbackRoutes"));
 app.use("/api/admin", adminUsersRoutes);
 
 app.use("/api/admin", adminCodingQuestionRoutes);

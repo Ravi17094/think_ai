@@ -97,6 +97,38 @@ test("role without copilot:access is rejected with PERMISSION_DENIED", async () 
 });
 
 // ---------------------------------------------------------------- streaming
+test("feedback storage failure does not discard a completed socket answer", async () => {
+    h.db.copilotResponseRecord = { create: async () => { throw new Error('database unavailable'); } };
+    process.env.COPILOT_FEEDBACK_ENABLED = 'true';
+    try {
+        const socket = await connected(client(2));
+        const done = collect(socket);
+        await ask(socket, { question: 'Explain closures', contextType: 'general', sessionId: 'feedback-outage' });
+        const events = await done; const final = events.at(-1);
+        assert.equal(final.isComplete, true);
+        assert.equal(final.responseId, undefined);
+        assert.equal(events.filter(e => !e.isComplete).map(e => e.token).join(''), 'Hello world');
+    } finally { delete process.env.COPILOT_FEEDBACK_ENABLED; }
+});
+
+test("enabled socket feedback returns an owned response ID and replays it", async () => {
+    const responses = new Map();
+    h.db.copilotResponseRecord = { create: async ({ data }) => { responses.set(data.id, data); return { id: data.id }; } };
+    process.env.COPILOT_FEEDBACK_ENABLED = 'true';
+    try {
+        const socket = await connected(client(2));
+        const done = collect(socket);
+        await ask(socket, { question: 'Explain closures', contextType: 'general', sessionId: 'feedback-socket' });
+        const final = (await done).at(-1);
+        assert.equal(responses.get(final.responseId).ownerId, 2);
+        assert.equal(responses.get(final.responseId).feature, 'chat');
+        assert.ok(Number.isSafeInteger(responses.get(final.responseId).latencyMs));
+        const replay = collect(socket);
+        socket.emit('copilot:resume', { sessionId: 'feedback-socket', lastSeq: 0 });
+        assert.equal((await replay).at(-1).responseId, final.responseId);
+    } finally { delete process.env.COPILOT_FEEDBACK_ENABLED; }
+});
+
 test("copilot:ask streams copilot:stream {sessionId, token, isComplete} in order", async () => {
     const socket = await connected(client(2));
     const done = collect(socket);

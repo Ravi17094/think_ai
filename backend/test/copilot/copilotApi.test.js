@@ -91,6 +91,34 @@ test("chat sends the key server-side only and never echoes it", async () => {
     assert.equal(h.fake.requests[0].body.model, "gpt-4o-mini");
 });
 
+test("server-selected models stay isolated across concurrent provider calls", async () => {
+    const { streamChat } = require('../../services/copilot/llmClient');
+    const run = async (modelOverride) => {
+        const events = [];
+        for await (const event of streamChat({ messages: [{ role: 'user', content: 'Test' }], modelOverride })) events.push(event);
+        return events;
+    };
+    await Promise.all([run('model-first'), run('model-second')]);
+    assert.deepEqual(h.fake.requests.map(request => request.body.model).sort(), ['model-first', 'model-second']);
+    await assert.rejects(run('  '), /Invalid model override/);
+    assert.equal(h.fake.requests.length, 2);
+});
+
+test("chat, hint, and draft services forward their server-selected models", async () => {
+    const service = require('../../services/copilot/copilotService');
+    const [chatResult, hintResult, draftResult] = await Promise.all([
+        service.streamAnswer({ user: h.users[1], input: { contextType: 'general', question: 'Test' }, modelOverride: 'chat-model' }),
+        service.generateHint({ codeSnippet: 'x', language: 'python', modelOverride: 'hint-model' }),
+        service.generateDraft({ topic: 'Testing', contentType: 'outline', modelOverride: 'draft-model' }),
+    ]);
+    assert.equal(chatResult.answer, 'Hello world');
+    assert.ok(hintResult.hint);
+    assert.equal(hintResult.promptTokens, 42);
+    assert.equal(hintResult.completionTokens, 3);
+    assert.equal(draftResult.metadata.model, 'draft-model');
+    assert.deepEqual(h.fake.requests.map(request => request.body.model).sort(), ['chat-model', 'draft-model', 'hint-model']);
+});
+
 test("chat JSON mode returns X-Token-Count and X-Latency-Ms headers", async () => {
     const res = await chat({ stream: false, sessionId: "s-json" }, { user: 2 });
     assert.equal(res.status, 200);

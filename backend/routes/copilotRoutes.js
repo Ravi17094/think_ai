@@ -16,6 +16,11 @@ const copilot = require("../services/copilot/copilotService");
 const { CopilotError } = require("../services/copilot/llmClient");
 const { limiters, tierOf, chatLimiterFor } = require("../services/copilot/rateLimiter");
 const aiAssistLog = require("../services/copilot/aiAssistLog");
+const db = require("../config/database");
+const { createForumSummaryService } = require("../services/copilot/forumSummaryService");
+const { createForumCache } = require("../src/services/forum/perf/forumRedisCache");
+const { streamChat } = require("../services/copilot/llmClient");
+const { createFeedbackService, tryRecordResponse } = require("../services/copilot/feedbackService");
 
 const router = express.Router();
 
@@ -96,6 +101,45 @@ const hintSessionOf = (req) =>
         : "default");
 
 const gate = [authenticateToken, requirePermission("copilot:access")];
+// Summary generation can proceed without Redis; avoid accumulating queued
+// cache commands while its Redis connection is unavailable.
+const summaryCache = createForumCache({ ttlMs: 3600000, disableOfflineQueue: true });
+const summarizeForum = createForumSummaryService({ db, cache: summaryCache, streamChat });
+const feedbackService = createFeedbackService(db);
+const responseIdentity = async (userId, feature, latencyMs, usage) => {
+    if (process.env.COPILOT_FEEDBACK_ENABLED !== 'true') return {};
+    const responseId = await tryRecordResponse(feedbackService, userId, feature, latencyMs, usage);
+    return responseId ? { responseId } : {};
+};
+router.post('/forum/:threadId/summary', ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), byUser), async (req, res) => {
+    try {
+        const communityUser = await db.communityUser.findUnique({ where: { id: String(req.lmsUser.id) }, select: { banned: true } });
+        if (communityUser?.banned) return res.status(403).json({ success: false, message: 'This account cannot access the community.' });
+        const result = await summarizeForum(req.params.threadId);
+        if (result.status !== 200) return res.status(result.status).json({ success: false, message: result.message });
+        const identity = await responseIdentity(req.lmsUser.id, 'summarize', undefined, result.usage);
+        return res.json({ success: true, data: { summary: result.summary, cached: result.cached, aiGenerated: true, ...identity } });
+    } catch (error) { return sendError(res, error); }
+});
+
+const privateDraftSchema = z.object({
+    topic: z.string().trim().min(3).max(300),
+    contentType: z.enum(copilot.DRAFT_TYPES),
+    content: z.string().trim().min(1).max(100000),
+});
+const instructorGate = [...gate, authorizeRoles("Admin", "Instructor")];
+router.get("/drafts", ...instructorGate, async (req, res, next) => {
+    try {
+        const drafts = await db.copilotPrivateDraft.findMany({ where: { ownerId: req.lmsUser.id }, orderBy: { updatedAt: "desc" }, take: 100 });
+        return res.json({ success: true, data: drafts });
+    } catch (error) { return next(error); }
+});
+router.post("/drafts", ...instructorGate, validate(privateDraftSchema), async (req, res, next) => {
+    try {
+        const draft = await db.copilotPrivateDraft.create({ data: { ...req.input, ownerId: req.lmsUser.id, aiDrafted: true } });
+        return res.status(201).json({ success: true, data: draft });
+    } catch (error) { return next(error); }
+});
 
 function sendError(res, error) {
     if (error instanceof CopilotError) {
@@ -245,10 +289,11 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
     if (!wantsStream(req)) {
         try {
             const result = await copilot.streamAnswer({ user: req.lmsUser, input: req.input, signal: controller.signal });
+            const identity = await responseIdentity(req.lmsUser.id, 'chat', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens });
             res.setHeader("X-Request-Id", requestId);
             res.setHeader("X-Token-Count", String(result.tokenCount));
             res.setHeader("X-Latency-Ms", String(result.latencyMs));
-            return res.json({ success: true, data: { ...result, sessionId: session, requestId, tier } });
+            return res.json({ success: true, data: { ...result, sessionId: session, requestId, tier, ...identity } });
         } catch (error) {
             return sendError(res, error);
         }
@@ -284,7 +329,8 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
         });
         openStream();
         const { answer, ...stats } = result;
-        send("done", { ...stats, sessionId: session });
+        const identity = await responseIdentity(req.lmsUser.id, 'chat', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens });
+        send("done", { ...stats, sessionId: session, ...identity });
         res.addTrailers({
             "X-Token-Count": String(result.tokenCount),
             "X-Latency-Ms": String(result.latencyMs),
@@ -357,6 +403,7 @@ router.post("/hint", ...gate, validate(hintSchema), rateLimit(() => limiters.hin
     const hintsRemaining = req.rateLimit.remaining;
     try {
         const result = await copilot.generateHint({ ...req.input, signal: controller.signal });
+        const identity = await responseIdentity(req.lmsUser.id, 'hint', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens });
         aiAssistLog.record({
             feature: "playground_hint",
             userId: req.lmsUser.id,
@@ -371,7 +418,7 @@ router.post("/hint", ...gate, validate(hintSchema), rateLimit(() => limiters.hin
         if (result.tokenCount !== null) res.setHeader("X-Token-Count", String(result.tokenCount));
         return res.json({
             success: true,
-            data: { ...result, sessionId: hintSession, hintsUsed: limiters.hint.limit - hintsRemaining, hintsRemaining, ai_assisted: true },
+            data: { ...result, sessionId: hintSession, hintsUsed: limiters.hint.limit - hintsRemaining, hintsRemaining, ai_assisted: true, ...identity },
         });
     } catch (error) {
         return sendError(res, error);
@@ -435,13 +482,15 @@ router.post(
         res.on("close", () => { if (!res.writableEnded) controller.abort(); });
         try {
             const result = await copilot.generateDraft({ ...req.input, signal: controller.signal });
+            const identity = await responseIdentity(req.lmsUser.id, 'generate', result.metadata.latencyMs, result.metadata.tokenUsage);
             res.setHeader("X-Latency-Ms", String(result.metadata.latencyMs));
             if (result.metadata.tokenUsage.completionTokens !== null) res.setHeader("X-Token-Count", String(result.metadata.tokenUsage.completionTokens));
-            return res.json({ success: true, data: result });
+            return res.json({ success: true, data: { ...result, ...identity } });
         } catch (error) {
             return sendError(res, error);
         }
     }
 );
 
+router.use(require('./copilotFeedbackRoutes'));
 module.exports = router;

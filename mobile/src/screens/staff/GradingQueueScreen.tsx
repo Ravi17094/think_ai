@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ApiError } from '@/api/http';
+import { ApiError, apiData, apiRequest } from '@/api/http';
 import { bulkGradeSubmissions, getGradingQueue, gradeSubmission, type GradingSubmission } from '@/api/staffApi';
 import { radii, spacing, typography } from '@/theme/tokens';
 import type { Palette } from '@/theme/tokens';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useThemedStyles } from '@/theme/useThemedStyles';
+import { CopilotFeedback } from './CopilotFeedback';
 
 export function GradingQueueScreen() {
   const { palette } = useTheme();
@@ -17,19 +18,53 @@ export function GradingQueueScreen() {
   const [saving, setSaving] = useState<number | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [bulkSaving, setBulkSaving] = useState(false);
-  const load = async () => { try { const rows = await getGradingQueue(); setGrades(rows); setDrafts(Object.fromEntries(rows.map((row) => [row.id, { score: String(row.score ?? 0), feedback: row.feedback ?? '' }]))); setNotice(rows.length ? 'Review a score and save feedback for each learner.' : 'There are no submitted assessments to grade.'); } catch (error) { setNotice(error instanceof ApiError ? error.message : 'Could not load submissions.'); } };
+  const [assisted, setAssisted] = useState<Record<number, boolean>>({});
+  const [suggestions, setSuggestions] = useState<Record<number, string | undefined>>({});
+  const [responseIds, setResponseIds] = useState<Record<number, string | undefined>>({});
+  const [suggesting, setSuggesting] = useState<Record<number, boolean>>({});
+  const requestSuggestion = async (row: GradingSubmission) => {
+    const answer = row.codingAnswers?.[0];
+    if (!answer) return;
+    setSuggesting(current => ({ ...current, [row.id]: true }));
+    try {
+      const result = await apiData<{ hint: string; responseId?: string }>('/copilot/hint', { method: 'POST', body: { codeSnippet: answer.code, language: answer.language, questionContext: answer.question, sessionId: `grading-${row.id}` } });
+      if (typeof result.hint !== 'string' || !result.hint.trim()) throw new Error('The AI suggestion was empty. Please try again.');
+      setSuggestions(current => ({ ...current, [row.id]: result.hint }));
+      setResponseIds(current => ({ ...current, [row.id]: result.responseId }));
+      setNotice('Review the AI suggestion and select Apply before saving.');
+    } catch (error) { setNotice(error instanceof Error ? error.message : 'Could not get AI feedback.'); }
+    finally { setSuggesting(current => ({ ...current, [row.id]: false })); }
+  };
+  const disableSuggestion = (id: number) => {
+    if (!assisted[id]) {
+      setSuggestions(current => ({ ...current, [id]: undefined }));
+      setResponseIds(current => ({ ...current, [id]: undefined }));
+      return;
+    }
+    Alert.alert('Remove AI feedback?', 'Turning this off clears the current feedback for this submission.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear feedback', style: 'destructive', onPress: () => {
+        patch(id, { feedback: '' });
+        setAssisted((current) => ({ ...current, [id]: false }));
+        setSuggestions(current => ({ ...current, [id]: undefined }));
+        setResponseIds(current => ({ ...current, [id]: undefined }));
+      } },
+    ]);
+  };
+  const load = async () => { try { const rows = await getGradingQueue(); setGrades(rows); setSuggestions({}); setResponseIds({}); setAssisted(Object.fromEntries(rows.map((row) => [row.id, row.aiAssisted === true]))); setDrafts(Object.fromEntries(rows.map((row) => [row.id, { score: row.score == null ? '' : String(row.score), feedback: row.feedback ?? '' }]))); setNotice(rows.length ? 'Review a score and save feedback for each learner.' : 'There are no submitted assessments to grade.'); } catch (error) { setNotice(error instanceof ApiError ? error.message : 'Could not load submissions.'); } };
   useEffect(() => { void load(); }, []);
   const patch = (id: number, value: Partial<{ score: string; feedback: string }>) => setDrafts((current) => ({ ...current, [id]: { score: '', feedback: '', ...(current[id] ?? {}), ...value } }));
-  const save = async (row: GradingSubmission) => { const draft = drafts[row.id]; const score = Number(draft?.score); if (!Number.isFinite(score) || score < 0 || score > row.totalMarks) { setNotice(`Enter a score between 0 and ${row.totalMarks}.`); return; } setSaving(row.id); try { const updated = await gradeSubmission(row.id, score, draft?.feedback ?? ''); setGrades((rows) => rows.map((item) => item.id === row.id ? updated : item)); setNotice(`Grade saved for ${row.learnerName}.`); } catch (error) { setNotice(error instanceof ApiError ? error.message : 'Could not save grade.'); } finally { setSaving(null); } };
+  const save = async (row: GradingSubmission) => { const draft = drafts[row.id]; const score = draft?.score.trim() ? Number(draft.score) : NaN; if (!Number.isFinite(score) || score < 0 || score > row.totalMarks) { setNotice(`Enter a score between 0 and ${row.totalMarks}.`); return; } setSaving(row.id); try { const updated = await gradeSubmission(row.id, score, draft?.feedback ?? '', assisted[row.id] === true); setGrades((rows) => rows.map((item) => item.id === row.id ? updated : item)); setNotice(`Grade saved for ${row.learnerName}.`); } catch (error) { setNotice(error instanceof ApiError ? error.message : 'Could not save grade.'); } finally { setSaving(null); } };
   const toggle = (id: number) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const saveSelected = () => {
     if (!selected.length) { setNotice('Select submissions first.'); return; }
     const rows = grades.filter((row) => selected.includes(row.id));
-    for (const row of rows) { const score = Number(drafts[row.id]?.score ?? ''); if (!Number.isFinite(score) || score < 0 || score > row.totalMarks) { setNotice(`Check ${row.learnerName}'s score before batch saving.`); return; } }
-    Alert.alert('Save selected grades?', `This will grade ${rows.length} submission${rows.length === 1 ? '' : 's'} and cannot be undone.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Save grades', onPress: () => void (async () => { setBulkSaving(true); try { const updated = await bulkGradeSubmissions(rows.map((row) => ({ id: row.id, score: Number(drafts[row.id]?.score ?? ''), feedback: drafts[row.id]?.feedback ?? '' }))); setGrades((current) => current.map((row) => updated.find((item) => item.id === row.id) ?? row)); setSelected([]); setNotice(`${updated.length} grades saved.`); } catch (error) { setNotice(error instanceof ApiError ? error.message : 'Could not save selected grades.'); } finally { setBulkSaving(false); } })() }]);
+    if (rows.some(row => suggesting[row.id])) { setNotice('Wait for AI feedback before saving selected grades.'); return; }
+    for (const row of rows) { const raw = drafts[row.id]?.score; const score = raw?.trim() ? Number(raw) : NaN; if (!Number.isFinite(score) || score < 0 || score > row.totalMarks) { setNotice(`Check ${row.learnerName}'s score before batch saving.`); return; } }
+    Alert.alert('Save selected grades?', `This will grade ${rows.length} submission${rows.length === 1 ? '' : 's'} and cannot be undone.`, [{ text: 'Cancel', style: 'cancel' }, { text: 'Save grades', onPress: () => void (async () => { setBulkSaving(true); try { const updated = await bulkGradeSubmissions(rows.map((row) => ({ id: row.id, score: Number(drafts[row.id]?.score ?? ''), feedback: drafts[row.id]?.feedback ?? '', aiAssisted: assisted[row.id] === true }))); setGrades((current) => current.map((row) => updated.find((item) => item.id === row.id) ?? row)); setSelected([]); setNotice(`${updated.length} grades saved.`); } catch (error) { setNotice(error instanceof ApiError ? error.message : 'Could not save selected grades.'); } finally { setBulkSaving(false); } })() }]);
   };
   return <SafeAreaView edges={['top','left','right']} style={styles.safe}><ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"><Text style={styles.title}>Grading queue</Text><Text style={styles.note}>{notice}</Text><View style={styles.actions}><Pressable onPress={load} style={styles.refresh}><Text style={styles.refreshText}>Refresh queue</Text></Pressable><Pressable onPress={saveSelected} disabled={bulkSaving} style={[styles.bulk, (!selected.length || bulkSaving) && styles.disabled]}><Text style={styles.buttonText}>{bulkSaving ? 'Saving…' : `Save selected (${selected.length})`}</Text></Pressable></View>
-    {grades.map((grade) => <View key={grade.id} style={[styles.card, selected.includes(grade.id) && styles.selected]}><Pressable onPress={() => toggle(grade.id)} style={styles.selectRow}><Text style={styles.checkbox}>{selected.includes(grade.id) ? '✓' : ''}</Text><Text style={styles.name}>{grade.learnerName}</Text></Pressable><Text style={styles.assignment}>{grade.assessmentTitle} · / {grade.totalMarks}</Text><TextInput value={drafts[grade.id]?.score ?? ''} onChangeText={(score) => patch(grade.id, { score })} keyboardType="decimal-pad" maxLength={6} style={styles.score} /><TextInput value={drafts[grade.id]?.feedback ?? ''} onChangeText={(feedback) => patch(grade.id, { feedback })} placeholder="Feedback for learner" placeholderTextColor={palette.textMuted} multiline style={styles.feedback}/><Pressable onPress={() => save(grade)} disabled={saving === grade.id} style={[styles.button, saving === grade.id && styles.disabled]}><Text style={styles.buttonText}>{saving === grade.id ? 'Saving…' : 'Save grade'}</Text></Pressable></View>)}
+    {grades.map((grade) => <View key={grade.id} style={[styles.card, selected.includes(grade.id) && styles.selected]}><Pressable onPress={() => toggle(grade.id)} style={styles.selectRow}><Text style={styles.checkbox}>{selected.includes(grade.id) ? '✓' : ''}</Text><Text style={styles.name}>{grade.learnerName}</Text></Pressable><Text style={styles.assignment}>{grade.assessmentTitle} · / {grade.totalMarks}</Text>{grade.codingAnswers?.length ? <View style={styles.selectRow}><Text style={styles.note}>AI feedback</Text><Switch accessibilityLabel="AI feedback" value={assisted[grade.id] === true || suggestions[grade.id] !== undefined} disabled={suggesting[grade.id] === true} onValueChange={(enabled) => { if (enabled) void requestSuggestion(grade); else disableSuggestion(grade.id); }} /></View> : null}{suggestions[grade.id] !== undefined ? <><Text style={styles.note}>Review and edit the AI suggestion before applying it.</Text><TextInput accessibilityLabel={`AI suggestion for ${grade.learnerName}`} value={suggestions[grade.id] ?? ''} onChangeText={value => setSuggestions(current => ({ ...current, [grade.id]: value }))} multiline style={styles.feedback} /><Pressable accessibilityRole="button" disabled={!suggestions[grade.id]?.trim()} onPress={() => { patch(grade.id, { feedback: suggestions[grade.id] ?? '' }); setAssisted(current => ({ ...current, [grade.id]: true })); setNotice('AI feedback applied. Review it before saving the grade.'); }} style={styles.button}><Text style={styles.buttonText}>Apply AI feedback</Text></Pressable></> : null}{responseIds[grade.id] ? <CopilotFeedback responseId={responseIds[grade.id]!} onSubmit={async feedback => { await apiRequest('/copilot/feedback', { method: 'POST', body: feedback }); }} /> : null}<TextInput accessibilityLabel={`Score for ${grade.learnerName}`} value={drafts[grade.id]?.score ?? ''} onChangeText={(score) => patch(grade.id, { score })} keyboardType="decimal-pad" maxLength={6} style={styles.score} /><TextInput value={drafts[grade.id]?.feedback ?? ''} onChangeText={(feedback) => patch(grade.id, { feedback })} editable={!suggesting[grade.id]} placeholder="Feedback for learner" placeholderTextColor={palette.textMuted} multiline style={styles.feedback}/><Pressable onPress={() => save(grade)} disabled={saving === grade.id || suggesting[grade.id] === true} style={[styles.button, (saving === grade.id || suggesting[grade.id]) && styles.disabled]}><Text style={styles.buttonText}>{saving === grade.id ? 'Saving…' : 'Save grade'}</Text></Pressable></View>)}
   </ScrollView></SafeAreaView>;
 }
 const createStyles = (palette: Palette) => StyleSheet.create({safe:{flex:1,backgroundColor:palette.background},content:{padding:spacing.md,gap:spacing.md},title:{...typography.title,color:palette.textPrimary},note:{...typography.body,color:palette.textSecondary},actions:{flexDirection:'row',gap:spacing.xs},refresh:{flex:1,borderColor:palette.brand,borderWidth:1,borderRadius:radii.md,padding:spacing.sm,alignItems:'center'},refreshText:{...typography.label,color:palette.brand},bulk:{flex:1,backgroundColor:palette.brand,borderRadius:radii.md,padding:spacing.sm,alignItems:'center'},card:{backgroundColor:palette.surface,borderColor:palette.border,borderWidth:1,borderRadius:radii.md,padding:spacing.md,gap:spacing.xs},selected:{borderColor:palette.brand},selectRow:{flexDirection:'row',gap:spacing.sm,alignItems:'center'},checkbox:{width:24,height:24,borderColor:palette.brand,borderWidth:1,borderRadius:radii.sm,textAlign:'center',color:palette.textPrimary,overflow:'hidden'},name:{...typography.subtitle,color:palette.textPrimary},assignment:{...typography.body,color:palette.textSecondary},score:{width:90,borderWidth:1,borderColor:palette.border,borderRadius:radii.sm,color:palette.textPrimary,padding:spacing.sm,marginTop:spacing.xs},feedback:{minHeight:80,borderWidth:1,borderColor:palette.border,borderRadius:radii.sm,color:palette.textPrimary,padding:spacing.sm,textAlignVertical:'top'},button:{backgroundColor:palette.brand,borderRadius:radii.md,padding:spacing.sm,alignItems:'center'},buttonText:{...typography.label,color:palette.textPrimary},disabled:{opacity:.45}});

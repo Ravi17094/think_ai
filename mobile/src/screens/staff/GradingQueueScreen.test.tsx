@@ -1,0 +1,171 @@
+import { act, fireEvent, screen } from '@testing-library/react-native';
+import { apiData, apiRequest } from '@/api/http';
+import { getGradingQueue, gradeSubmission } from '@/api/staffApi';
+import { flushAllPendingWork, renderWithProviders } from '@/tests/helpers';
+import { GradingQueueScreen } from './GradingQueueScreen';
+import { Alert } from 'react-native';
+
+jest.mock('@/api/http', () => ({ ApiError: class extends Error {}, apiData: jest.fn(), apiRequest: jest.fn() }));
+jest.mock('@/api/staffApi', () => ({ getGradingQueue: jest.fn(), gradeSubmission: jest.fn(), bulkGradeSubmissions: jest.fn() }));
+
+beforeEach(() => jest.clearAllMocks());
+
+test('a blank score cannot be saved individually or as part of a batch', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: null, feedback: '', codingAnswers: [] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  const alert = jest.spyOn(Alert, 'alert');
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('');
+    fireEvent.press(screen.getByText('Save grade'));
+    expect(screen.getByText('Enter a score between 0 and 10.')).toBeTruthy();
+    expect(gradeSubmission).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('Learner'));
+    fireEvent.press(screen.getByText('Save selected (1)'));
+    expect(screen.getByText("Check Learner's score before batch saving.")).toBeTruthy();
+    expect(alert).not.toHaveBeenCalled();
+  } finally { alert.mockRestore(); }
+});
+
+test('an explicitly entered zero remains a valid grade', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: null, feedback: '', codingAnswers: [] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (gradeSubmission as jest.Mock).mockResolvedValue({ ...row, score: 0 });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  fireEvent.changeText(screen.getByLabelText('Score for Learner'), '0');
+  await act(async () => { fireEvent.press(screen.getByText('Save grade')); });
+  expect(gradeSubmission).toHaveBeenCalledWith(21, 0, '', false);
+});
+
+test('keeps each submission protected while its own AI suggestion is pending', async () => {
+  let finishFirst!: (value: { hint: string }) => void;
+  let finishSecond!: (value: { hint: string }) => void;
+  const answer = [{ code: 'return x', language: 'javascript', question: 'Return x' }];
+  (getGradingQueue as jest.Mock).mockResolvedValue([
+    { id: 21, learnerName: 'First', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: answer },
+    { id: 22, learnerName: 'Second', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: answer },
+  ]);
+  (apiData as jest.Mock).mockReset()
+    .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve; }));
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  const switches = screen.getAllByLabelText('AI feedback');
+  fireEvent(switches[0]!, 'valueChange', true);
+  fireEvent(switches[1]!, 'valueChange', true);
+  await act(async () => { finishFirst({ hint: 'First suggestion' }); });
+  const feedback = screen.getAllByPlaceholderText('Feedback for learner');
+  expect(feedback[0]!.props.editable).toBe(true);
+  expect(feedback[1]!.props.editable).toBe(false);
+  fireEvent.press(screen.getAllByText('Save grade')[1]!);
+  expect(gradeSubmission).not.toHaveBeenCalled();
+  await act(async () => { finishSecond({ hint: 'Second suggestion' }); });
+  expect(screen.getByLabelText('AI suggestion for Second').props.value).toBe('Second suggestion');
+});
+
+test('a TA reviews and edits AI feedback before saving it with the AI flag', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockResolvedValue({ hint: 'Review the return value.' });
+  (gradeSubmission as jest.Mock).mockResolvedValue({ ...row, aiAssisted: true });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  const feedback = screen.getByPlaceholderText('Feedback for learner');
+  expect(feedback.props.value).toBe('');
+  expect(screen.getByLabelText('AI suggestion for Learner').props.value).toBe('Review the return value.');
+  fireEvent.changeText(screen.getByLabelText('AI suggestion for Learner'), 'Please review the return value.');
+  fireEvent.press(screen.getByText('Apply AI feedback'));
+  expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Please review the return value.');
+  await act(async () => { fireEvent.press(screen.getByText('Save grade')); });
+  await flushAllPendingWork();
+  expect(gradeSubmission).toHaveBeenCalledWith(21, 5, 'Please review the return value.', true);
+});
+
+test('saving without applying an AI suggestion preserves manual feedback and its flag', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Manual feedback', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockResolvedValue({ hint: 'AI suggestion' });
+  (gradeSubmission as jest.Mock).mockResolvedValue({ ...row, aiAssisted: false });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  await act(async () => { fireEvent.press(screen.getByText('Save grade')); });
+  expect(gradeSubmission).toHaveBeenCalledWith(21, 5, 'Manual feedback', false);
+});
+
+test('discarding an unapplied suggestion leaves manual feedback intact', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Manual feedback', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockResolvedValue({ hint: 'AI suggestion' });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', false);
+  expect(screen.queryByLabelText('AI suggestion for Learner')).toBeNull();
+  expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Manual feedback');
+});
+
+test('does not show AI grading controls for noncoding submissions', async () => {
+  (getGradingQueue as jest.Mock).mockResolvedValue([{ id: 21, learnerName: 'Learner', assessmentTitle: 'Essay', totalMarks: 10, score: 5, feedback: '', codingAnswers: [] }]);
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  expect(screen.queryByLabelText('AI feedback')).toBeNull();
+});
+
+test('a failed suggestion request leaves existing feedback untouched', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Manual feedback', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockRejectedValue(new Error('AI unavailable'));
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  expect(screen.getByText('AI unavailable')).toBeTruthy();
+  expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Manual feedback');
+  expect(screen.queryByText('Apply AI feedback')).toBeNull();
+});
+
+test('rejects an empty suggestion returned by the server', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Manual feedback', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockResolvedValue({ hint: '  ' });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  expect(screen.getByText('The AI suggestion was empty. Please try again.')).toBeTruthy();
+  expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Manual feedback');
+});
+
+test('does not apply an empty edited AI suggestion', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Manual feedback', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockResolvedValue({ hint: 'AI suggestion' });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  fireEvent.changeText(screen.getByLabelText('AI suggestion for Learner'), '  ');
+  fireEvent.press(screen.getByText('Apply AI feedback'));
+  expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Manual feedback');
+});
+
+test('rates the AI suggestion using its response ID', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  (apiData as jest.Mock).mockResolvedValue({ hint: 'Review the return value.', responseId: 'response-1' });
+  (apiRequest as jest.Mock).mockResolvedValue({ success: true });
+  renderWithProviders(<GradingQueueScreen />);
+  await flushAllPendingWork();
+  await act(async () => { fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true); });
+  await flushAllPendingWork();
+  await act(async () => { fireEvent.press(screen.getByText('Thumbs up')); });
+  await flushAllPendingWork();
+  expect(apiRequest).toHaveBeenCalledWith('/copilot/feedback', { method: 'POST', body: { responseId: 'response-1', rating: 'up' } });
+});

@@ -33,6 +33,8 @@ const copilot = require("../services/copilot/copilotService");
 const { CopilotError } = require("../services/copilot/llmClient");
 const { chatLimiterFor } = require("../services/copilot/rateLimiter");
 const sessionStore = require("../services/copilot/sessionStore");
+const { createFeedbackService, tryRecordResponse } = require("../services/copilot/feedbackService");
+const feedbackService = createFeedbackService(prisma);
 
 const askSchema = z.object({
     question: z.string().trim().min(1, "question is required").max(2000),
@@ -124,10 +126,13 @@ async function handleAsk(nsp, socket, payload, ack) {
                 nsp.to(room(sessionId)).emit("copilot:stream", { sessionId, token, isComplete: false, latencyMs, seq: chunk ? chunk.seq : null });
             },
         });
+        const responseId = process.env.COPILOT_FEEDBACK_ENABLED === 'true' ? await tryRecordResponse(feedbackService, user.id, 'chat', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens }) : null;
+        const identity = responseId ? { responseId } : {};
         const summary = {
             tokenCount: result.tokenCount,
             latencyMs: Math.max(result.latencyMs, Date.now() - started),
             firstTokenLatencyMs: result.firstTokenLatencyMs,
+            ...identity,
         };
         const final = sessionStore.finish(sessionId, summary);
         nsp.to(room(sessionId)).emit("copilot:stream", { sessionId, token: "", isComplete: true, seq: final ? final.seq : null, ...summary });
