@@ -49,17 +49,21 @@ function loadNotifications(): NotificationsModule | null {
   return Notifications;
 }
 
+type PushRegistrationResult =
+  | { status: 'registered'; token: string }
+  | { status: 'unsupported' | 'permission-denied' | 'failed' };
+
 /** Requests permission and stores the physical-device token on the LMS API. */
-export async function registerPushNotifications(): Promise<string | null> {
+export async function registerPushNotificationsWithStatus(): Promise<PushRegistrationResult> {
   try {
-    if (!canUseRemotePush() || !Device.isDevice) return null;
+    if (!canUseRemotePush() || !Device.isDevice) return { status: 'unsupported' };
 
     const Notifications = loadNotifications();
-    if (!Notifications) return null;
+    if (!Notifications) return { status: 'unsupported' };
 
     const current = await Notifications.getPermissionsAsync();
     const final = current.status === 'granted' ? current : await Notifications.requestPermissionsAsync();
-    if (final.status !== 'granted') return null;
+    if (final.status !== 'granted') return { status: 'permission-denied' };
 
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('default', {
@@ -75,10 +79,16 @@ export async function registerPushNotifications(): Promise<string | null> {
       body: { expoPushToken: token, platform: Platform.OS },
     });
     await AsyncStorage.setItem(PUSH_TOKEN_KEY, token).catch(() => undefined);
-    return token;
+    return { status: 'registered', token };
   } catch {
-    return null;
+    return { status: 'failed' };
   }
+}
+
+/** Preserve the existing sign-in registration interface. */
+export async function registerPushNotifications(): Promise<string | null> {
+  const result = await registerPushNotificationsWithStatus();
+  return result.status === 'registered' ? result.token : null;
 }
 
 async function getDevicePushToken(

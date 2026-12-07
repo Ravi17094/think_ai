@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const mockGetExpoPushTokenAsync = jest.fn(async () => ({ data: 'ExpoPushToken[device-1]' }));
 const mockGetPermissionsAsync = jest.fn(async () => ({ status: 'granted' }));
+const mockRequestPermissionsAsync = jest.fn(async () => ({ status: 'granted' }));
 const mockApiData = jest.fn(async (_path?: unknown, _options?: unknown) => ({ id: 1 }));
 const mockApiRequest = jest.fn(async (_path?: unknown, _options?: unknown) => ({
   success: true,
@@ -17,7 +18,7 @@ jest.mock('expo-device', () => ({ isDevice: true }));
 jest.mock('expo-notifications', () => ({
   setNotificationHandler: jest.fn(),
   getPermissionsAsync: () => mockGetPermissionsAsync(),
-  requestPermissionsAsync: jest.fn(async () => ({ status: 'granted' })),
+  requestPermissionsAsync: () => mockRequestPermissionsAsync(),
   setNotificationChannelAsync: jest.fn(),
   getExpoPushTokenAsync: () => mockGetExpoPushTokenAsync(),
   addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
@@ -30,6 +31,7 @@ jest.mock('@/api/http', () => ({
 
 import {
   registerPushNotifications,
+  registerPushNotificationsWithStatus,
   unregisterPushNotifications,
 } from '@/features/notifications/pushRegistration';
 
@@ -57,4 +59,17 @@ test('a failed revocation keeps the token for a later retry', async () => {
   await expect(unregisterPushNotifications()).resolves.toBe(false);
 
   expect(await AsyncStorage.getItem('thinkz_push_token')).toBe('ExpoPushToken[device-1]');
+});
+
+test('reports denied permission without registering a device', async () => {
+  mockGetPermissionsAsync.mockResolvedValueOnce({ status: 'denied' });
+  mockRequestPermissionsAsync.mockResolvedValueOnce({ status: 'denied' });
+  await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'permission-denied' });
+  expect(mockApiData).not.toHaveBeenCalled();
+});
+
+test('reports a backend registration failure and permits a later retry', async () => {
+  mockApiData.mockRejectedValueOnce(new Error('offline'));
+  await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'failed' });
+  await expect(registerPushNotificationsWithStatus()).resolves.toEqual({ status: 'registered', token: 'ExpoPushToken[device-1]' });
 });
