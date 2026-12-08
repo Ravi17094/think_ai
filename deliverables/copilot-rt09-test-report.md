@@ -2,7 +2,7 @@
 
 ## Local result
 
-The latest backend Copilot gate passed locally: **192 tests passed, 0 failed, 0 skipped**. Every source file listed in `backend/scripts/check-copilot-coverage.js` met its configured line-coverage threshold. The reported average across those listed files was 99.04%; this is not a coverage figure for the whole repository or for mobile code. This run used local dependency copies, local PostgreSQL, and a client generated from the latest schema.
+The latest backend Copilot gate passed locally with loopback access, local PostgreSQL and the generated Prisma client: **225 tests passed, 0 failed, 0 skipped**. Every source file listed in `backend/scripts/check-copilot-coverage.js`, including the new policy components, met its configured line-coverage threshold. The reported average across those listed files was 99.25%; this is not a coverage figure for the whole repository or for mobile code. Database checks used temporary schemas or rollback-only transactions.
 
 The database tests included concurrent rate-limit and daily-budget reservations and generated-client checks for both new quota models. They used rollback-only transactions or temporary schemas.
 
@@ -12,11 +12,11 @@ The grading API validation and error handling changes were included in this gate
 
 The gate exercises the forum summarizer, private instructor drafts, TA grading flags and audit events, feedback, admin access, configuration validation, usage analytics, API behavior and WebSocket regressions. The tests include cache hit/miss/expiry behavior, thread-size checks, validation, access control, and duplicate feedback handling.
 
-A local test generated Prisma Client 6.19.3 from the latest schema and verified configuration, quota models, feedback, and usage analytics in a temporary PostgreSQL schema. A separate PostgreSQL test verified concurrent rate-limit and token-reservation SQL. Both tests removed their temporary schemas. CI is configured to generate the client and run optional database tests, but the updated workflow has not yet run on GitHub.
+An earlier local run generated Prisma Client 6.19.3 from the latest schema; the latest gate used the available generated client to verify configuration, quota models, feedback, and usage analytics in a temporary PostgreSQL schema. PostgreSQL tests also verified concurrent rate-limit and token-reservation SQL and managed HTTP/socket behavior with mock AI. Temporary schemas were removed. CI is configured to generate the client and run optional database tests, but the updated workflow has not yet run on GitHub.
 
 ## Database scope
 
-Three tests used the local PostgreSQL server with isolated schemas and rollback-only transactions. They verified migration SQL, feedback ownership and uniqueness, configuration storage behavior through a Prisma-shaped adapter, and usage aggregation/export queries. The separate generated-client test used a temporary schema and removed it. None of these checks applied migrations permanently.
+Eight tests used the local PostgreSQL server with isolated schemas or rollback-only transactions. They verified migration SQL, feedback ownership and uniqueness, configuration storage behavior, quota concurrency, managed HTTP/socket behavior and usage aggregation/export queries. None of these checks applied migrations permanently.
 
 Many other tests use stubbed database services and a fake AI provider. Passing results do not establish live provider, Redis, production performance, device, or end-to-end behavior.
 

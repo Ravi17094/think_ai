@@ -91,7 +91,7 @@ function emitError(socket, sessionId, code, message, ack) {
     if (typeof ack === "function") ack({ ok: false, code, message });
 }
 
-async function handleAsk(nsp, socket, payload, ack) {
+async function handleAsk(nsp, socket, payload, ack, policy) {
     const parsed = askSchema.safeParse(payload ?? {});
     if (!parsed.success) return emitError(socket, payload?.sessionId, "VALIDATION_ERROR", parsed.error.issues[0].message, ack);
 
@@ -99,9 +99,23 @@ async function handleAsk(nsp, socket, payload, ack) {
     if (!hasPermission(user.role, "copilot:access")) {
         return emitError(socket, parsed.data.sessionId, "PERMISSION_DENIED", 'Your role does not have the "copilot:access" permission.', ack);
     }
-    const limit = chatLimiterFor(user).hit(`user:${user.id}`);
-    if (!limit.allowed) {
-        return emitError(socket, parsed.data.sessionId, "RATE_LIMITED", `Too many copilot requests. Retry in ${Math.ceil(limit.retryAfterMs / 1000)}s.`, ack);
+    let settings;
+    if (policy) {
+        let decision;
+        try { decision = await policy.check(user, 'chat'); }
+        catch { return emitError(socket, parsed.data.sessionId, 'POLICY_UNAVAILABLE', 'Copilot is temporarily unavailable.', ack); }
+        if (!decision.allowed) {
+            if (decision.code === 'COPILOT_FEATURE_DISABLED') return emitError(socket, parsed.data.sessionId, decision.code, 'This Copilot feature is currently unavailable.', ack);
+            if (decision.code === 'COPILOT_DAILY_BUDGET_EXCEEDED') return emitError(socket, parsed.data.sessionId, decision.code, 'Copilot has reached its daily usage limit.', ack);
+            if (decision.code === 'RATE_LIMITED') return emitError(socket, parsed.data.sessionId, decision.code, `Too many copilot requests. Retry in ${Math.ceil(decision.retryAfterMs / 1000)}s.`, ack);
+            return emitError(socket, parsed.data.sessionId, 'POLICY_UNAVAILABLE', 'Copilot is temporarily unavailable.', ack);
+        }
+        settings = decision.settings;
+    } else {
+        const limit = chatLimiterFor(user).hit(`user:${user.id}`);
+        if (!limit.allowed) {
+            return emitError(socket, parsed.data.sessionId, "RATE_LIMITED", `Too many copilot requests. Retry in ${Math.ceil(limit.retryAfterMs / 1000)}s.`, ack);
+        }
     }
 
     const sessionId = parsed.data.sessionId || crypto.randomUUID();
@@ -118,6 +132,7 @@ async function handleAsk(nsp, socket, payload, ack) {
         const result = await copilot.streamAnswer({
             user,
             input: parsed.data,
+            ...(settings ? { modelOverride: settings.model } : {}),
             onToken: (token) => {
                 // The session can be evicted mid-stream (expiry / size cap);
                 // keep streaming live, replay is just no longer possible.
@@ -163,11 +178,11 @@ function handleResume(socket, payload, ack) {
     if (typeof ack === "function") ack({ ok: true, sessionId, replayed: backlog.chunks.length, dropped: backlog.dropped, complete: backlog.complete });
 }
 
-function initCopilotSocket(io) {
+function initCopilotSocket(io, { policy } = {}) {
     const nsp = io.of("/copilot");
     nsp.use(authenticate);
     nsp.on("connection", (socket) => {
-        socket.on("copilot:ask", (payload, ack) => { handleAsk(nsp, socket, payload, ack); });
+        socket.on("copilot:ask", (payload, ack) => { void handleAsk(nsp, socket, payload, ack, policy); });
         socket.on("copilot:resume", (payload, ack) => handleResume(socket, payload, ack));
     });
     return nsp;

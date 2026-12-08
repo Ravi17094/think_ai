@@ -2,6 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createForumSummaryService, buildSummaryContext, MAX_CONTEXT, TTL_SECONDS } = require('../../services/copilot/forumSummaryService');
 
+test('uses request-scoped server settings for the model and cache duration', async () => {
+  let seenModel; let seenTtl;
+  const db = { forumDiscussion: { findFirst: async () => ({ title: 'Q', body: 'Post', comments: Array.from({ length: 11 }, () => ({ body: 'Reply' })) }) } };
+  const cache = { get: async () => null, set: async (_key, _value, ttl) => { seenTtl = ttl; } };
+  const streamChat = async function* ({ modelOverride }) { seenModel = modelOverride; yield { type: 'token', text: 'Summary' }; };
+  await createForumSummaryService({ db, cache, streamChat })('thread', undefined, { model: 'model-a', cacheTtlSeconds: 42 });
+  assert.equal(seenModel, 'model-a'); assert.equal(seenTtl, 42);
+});
+
 test('changing the cache duration does not reuse entries from the old policy', async () => {
   const values = new Map(); let ttl = 3600; let calls = 0;
   const db = { forumDiscussion: { findFirst: async () => ({ title: 'Q', body: 'Post', comments: Array.from({ length: 11 }, () => ({ body: 'Reply' })) }) } };

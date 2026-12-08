@@ -8,7 +8,7 @@ import { CopilotConfigForm, type CopilotConfig } from './CopilotConfigForm';
 type ConfigResponse = { settings: CopilotConfig | null; active: boolean };
 const path = '/admin/copilot-config';
 
-// Kept out of navigation until the server enforces these controls.
+// Navigation is restricted to admins and shown when the endpoint is available.
 export function CopilotConfigScreen() {
   const [data, setData] = useState<ConfigResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -30,7 +30,7 @@ export function CopilotConfigScreen() {
     {loading ? <ActivityIndicator accessibilityLabel="Loading settings" /> : null}
     {error ? <Card><Message text={error} error /><AppButton title="Retry" onPress={load} /></Card> : null}
     {data && !loading ? <>
-      <Message text={data.active ? 'Settings are active.' : 'Saved settings are not active yet.'} />
+      <Message text={data.active ? 'Settings are active on this server. Other servers may take up to 30 seconds to update.' : 'Saved settings are not active yet.'} />
       {!data.settings ? <Message text="No configuration has been saved yet. Enter the initial settings below." /> : null}
       <CopilotConfigForm initial={data.settings} onSave={save} />
     </> : null}

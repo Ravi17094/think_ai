@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { ApiError } from '@/api/http';
 import { CopilotConfigForm, type CopilotConfig } from './CopilotConfigForm';
 
 const initial: CopilotConfig = { rateLimits: { free: 20, premium: 100 }, dailyTokenBudget: 100000, enabledContentTypes: ['chat', 'hint'], model: 'model-a', cacheTtlSeconds: 3600 };
@@ -24,7 +25,7 @@ test('saves edited values and feature choices', async () => {
   fireEvent(screen.getByLabelText('Enable generate'), 'valueChange', true);
   fireEvent.press(screen.getByText('Save settings'));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ ...initial, dailyTokenBudget: 12345, enabledContentTypes: ['chat', 'hint', 'generate'] }));
-  expect(screen.getByText('Settings saved. Activation status is shown by the server.')).toBeTruthy();
+  await waitFor(() => expect(screen.getByText('Settings saved. Activation status is shown by the server.')).toBeTruthy());
 });
 test.each([
   ['Free requests per minute', '0'],
@@ -43,4 +44,21 @@ test('reports save failures without claiming success', async () => {
   fireEvent.press(screen.getByText('Save settings'));
   await waitFor(() => expect(screen.getByText('Could not save settings. Please try again.')).toBeTruthy());
   expect(screen.queryByText(/Settings saved/)).toBeNull();
+});
+test('explains when the selected model lacks verified bounds', async () => {
+  const error = new ApiError('Invalid configuration', 400, { success: false, data: null, code: 'INVALID_CONFIG', fields: { model: 'Verified token bounds are required for every enabled feature.' } });
+  render(<CopilotConfigForm initial={initial} onSave={jest.fn().mockRejectedValue(error)} />);
+  fireEvent.press(screen.getByText('Save settings'));
+  await waitFor(() => expect(screen.getByText(/Verified token limits are needed/)).toBeTruthy());
+  expect(screen.queryByText(/Settings saved/)).toBeNull();
+});
+test('does not submit duplicate settings while a save is pending', async () => {
+  let finish!: () => void;
+  const save = jest.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+  render(<CopilotConfigForm initial={initial} onSave={save} />);
+  const button = screen.getByText('Save settings');
+  fireEvent.press(button); fireEvent.press(button);
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => { finish(); });
+  expect(screen.getByText('Settings saved. Activation status is shown by the server.')).toBeTruthy();
 });

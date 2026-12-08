@@ -6,10 +6,12 @@ const { authenticateToken, authorizeRoles } = require('../middleware/lmsLegacyAc
 const { createConfigStore } = require('../services/copilot/configStore');
 const { createConfigHandlers } = require('../services/copilot/configHandlers');
 
-const router = express.Router();
-const handlers = createConfigHandlers(createConfigStore(db));
-router.use(authenticateToken, authorizeRoles('Admin'));
-router.get('/', handlers.get);
-router.patch('/', handlers.patch);
-
-module.exports = router;
+function createAdminCopilotConfigRouter({ handlers = createConfigHandlers(createConfigStore(db)) } = {}) {
+  const router = express.Router();
+  router.use(authenticateToken, authorizeRoles('Admin'));
+  router.get('/', handlers.get);
+  router.patch('/', handlers.patch);
+  return router;
+}
+module.exports = createAdminCopilotConfigRouter();
+module.exports.createAdminCopilotConfigRouter = createAdminCopilotConfigRouter;

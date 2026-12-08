@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Switch, Text, View } from 'react-native';
+import { ApiError } from '@/api/http';
 import { AppButton } from '@/components/common/AppButton';
 import { Card, Field, Message, useLmsStyles } from '@/lms/ui';
 
@@ -25,21 +26,26 @@ export function CopilotConfigForm({ initial, onSave }: Props) {
   const [model, setModel] = useState(initial?.model ?? '');
   const [enabled, setEnabled] = useState<CopilotConfig['enabledContentTypes']>(initial?.enabledContentTypes ?? []);
   const [busy, setBusy] = useState(false);
+  const savingRef = useRef(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
 
   async function save() {
+    if (savingRef.current) return;
     const number = (value: string, max: number) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max;
     if (!number(free, 10000) || !number(premium, 10000) || !number(budget, 1000000000) || !number(ttl, 604800) || !model.trim() || model.length > 200) {
       setError(true); setMessage('Enter valid positive limits, a cache duration up to 604800 seconds, and a model name.'); return;
     }
-    setBusy(true); setMessage('');
+    savingRef.current = true; setBusy(true); setMessage('');
     try {
       await onSave({ rateLimits: { free: Number(free), premium: Number(premium) }, dailyTokenBudget: Number(budget), enabledContentTypes: enabled, model: model.trim(), cacheTtlSeconds: Number(ttl) });
       setError(false); setMessage('Settings saved. Activation status is shown by the server.');
-    } catch {
-      setError(true); setMessage('Could not save settings. Please try again.');
-    } finally { setBusy(false); }
+    } catch (cause) {
+      const fields = cause instanceof ApiError && cause.payload?.code === 'INVALID_CONFIG' ? cause.payload.fields : null;
+      const missingBounds = fields && typeof fields === 'object' && 'model' in fields && fields.model === 'Verified token bounds are required for every enabled feature.';
+      setError(true);
+      setMessage(missingBounds ? 'Verified token limits are needed for this model and every enabled feature. Ask your backend administrator to configure them.' : 'Could not save settings. Please try again.');
+    } finally { savingRef.current = false; setBusy(false); }
   }
 
   return <Card>

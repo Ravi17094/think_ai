@@ -13,6 +13,13 @@ test('valid configuration is accepted and copied', () => {
 });
 test('rejects missing configuration', () => assert.equal(validateCopilotConfig(null).valid, false));
 test('rejects unknown fields', () => assert.ok(validateCopilotConfig({ ...config(), unexpected: true }).errors.unexpected));
+test('rejects a JSON prototype-named unknown field', () => {
+  const input = { ...config(), ...JSON.parse('{"__proto__":{"unexpected":true}}') };
+  const result = validateCopilotConfig(input);
+  assert.equal(result.valid, false);
+  assert.equal(Object.hasOwn(result.errors, '__proto__'), true);
+  assert.equal(result.errors.__proto__, 'Unknown configuration field.');
+});
 test('rejects missing rates', () => assert.ok(validateCopilotConfig({ ...config(), rateLimits: {} }).errors['rateLimits.free']));
 test('rejects unknown rate tiers', () => assert.ok(validateCopilotConfig({ ...config(), rateLimits: { ...config().rateLimits, trial: 5 } }).errors['rateLimits.trial']));
 test('rejects zero and fractional rate limits', () => assert.equal(validateCopilotConfig({ ...config(), rateLimits: { free: 0, premium: 1.5 } }).valid, false));

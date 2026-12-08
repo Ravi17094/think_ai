@@ -29,7 +29,7 @@ function buildSummaryContext(thread) {
 // Dependencies are injected so the visibility, cache and provider paths can be
 // tested without a production database or an external AI provider.
 function createForumSummaryService({ db, cache, streamChat, getCacheTtl = () => TTL_SECONDS, getModel = () => undefined, cacheTimeoutMs = CACHE_TIMEOUT_MS }) {
-  return async function summarize(threadId, signal) {
+  return async function summarize(threadId, signal, settings) {
     const thread = await db.forumDiscussion.findFirst({
       where: { id: threadId, hidden: false },
       select: { title: true, body: true, comments: { where: { hidden: false }, orderBy: { createdAt: 'asc' }, select: { body: true } } },
@@ -37,9 +37,9 @@ function createForumSummaryService({ db, cache, streamChat, getCacheTtl = () => 
     if (!thread) return { status: 404, message: 'Thread not found.' };
     if (thread.comments.length <= 10) return { status: 400, message: 'A thread needs more than 10 visible replies to be summarized.' };
     const context = buildSummaryContext(thread);
-    const ttl = await getCacheTtl();
+    const ttl = settings?.cacheTtlSeconds ?? await getCacheTtl();
     if (!Number.isSafeInteger(ttl) || ttl < 1) throw new TypeError('Invalid forum summary cache duration.');
-    const modelOverride = await getModel();
+    const modelOverride = settings?.model ?? await getModel();
     if (modelOverride !== undefined && (typeof modelOverride !== 'string' || !modelOverride.trim() || modelOverride.length > 200)) throw new TypeError('Invalid model override.');
     // A digest of all visible content avoids stale results after edits or moderation.
     const version = crypto.createHash('sha256').update(JSON.stringify(thread)).digest('hex');

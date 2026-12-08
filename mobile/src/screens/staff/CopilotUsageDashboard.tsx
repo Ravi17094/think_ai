@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { apiData } from '@/api/http';
 import { AppButton } from '@/components/common/AppButton';
@@ -15,34 +15,43 @@ export function CopilotUsageDashboard() {
   const [period, setPeriod] = useState<UsagePeriod>({ days: 30 });
   const [from, setFrom] = useState(''); const [to, setTo] = useState('');
   const [loading, setLoading] = useState(false); const [rangeError, setRangeError] = useState('');
+  const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
   const [exportError, setExportError] = useState('');
   useEffect(() => {
     let mounted = true;
-    setLoading(true); setRangeError('');
-    apiData<Usage>('/admin/copilot-analytics/usage-summary', { query: period }).then(value => { if (mounted) setUsage(value); }).catch(() => { if (mounted) setRangeError('Could not load this period. Check the dates and try again.'); }).finally(() => { if (mounted) setLoading(false); });
+    setLoading(true); setRangeError(''); setLoadError(false);
+    apiData<Usage>('/admin/copilot-analytics/usage-summary', { query: period }).then(value => { if (mounted) setUsage(value); }).catch(() => { if (mounted) setLoadError(true); }).finally(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; };
   }, [period, attempt]);
   if (!usage) return <Card>
     <Text style={styles.heading}>Copilot usage</Text>
-    {rangeError ? <>
+    {loadError ? <>
       <Text style={styles.error} accessibilityRole="alert">Could not load Copilot usage. Please try again.</Text>
       <AppButton title="Retry" disabled={loading} onPress={() => setAttempt(value => value + 1)} />
     </> : <Text style={styles.muted}>Loading Copilot usage…</Text>}
   </Card>;
   return <Card>
     <Text style={styles.heading}>Copilot usage</Text>
+    {loading ? <Text style={styles.muted}>Updating results; previous results are shown until loading finishes.</Text> : null}
+    {loadError ? <>
+      <Text style={styles.error} accessibilityRole="alert">Could not load the selected period. Showing the previous results.</Text>
+      <AppButton title="Retry selected period" disabled={loading} onPress={() => setAttempt(value => value + 1)} />
+    </> : null}
     <Text style={styles.muted}>Completed responses tracked since feedback was enabled.</Text>
     <Text style={styles.text}>Active users: {usage.activeUsers.day} in 24 hours · {usage.activeUsers.week} in 7 days · {usage.activeUsers.month} in 30 days</Text>
     <Text style={styles.muted}>Response statistics period</Text>
-    <View style={styles.row}>{[7, 30, 90].map(value => <AppButton key={value} title={`${value} days`} variant="secondary" disabled={loading || ('days' in period && period.days === value)} onPress={() => setPeriod({ days: value })} />)}</View>
+    <View style={styles.row}>{[7, 30, 90].map(value => <AppButton key={value} title={`${value} days`} variant="secondary" disabled={loading || exporting || ('days' in period && period.days === value)} onPress={() => { if (!exportingRef.current) { setLoading(true); setPeriod({ days: value }); } }} />)}</View>
     <Field label="From date (YYYY-MM-DD UTC)" value={from} onChangeText={setFrom} placeholder="YYYY-MM-DD" />
     <Field label="To date (YYYY-MM-DD UTC)" value={to} onChangeText={setTo} placeholder="YYYY-MM-DD" />
-    <AppButton title="Apply date range" disabled={loading} onPress={() => {
+    <AppButton title="Apply date range" disabled={loading || exporting} onPress={() => {
+      if (exportingRef.current) return;
       const start = from.trim(); const end = to.trim();
       const error = validateCopilotDateRange(start, end);
       if (error) { setRangeError(error); return; }
+      setLoading(true);
       setPeriod({ from: start, to: end });
     }} variant="secondary" />
     {rangeError ? <Text style={styles.error} accessibilityRole="alert">{rangeError}</Text> : null}
@@ -51,7 +60,7 @@ export function CopilotUsageDashboard() {
     <CopilotLatencyChart points={usage.latencyTrend ?? []} />
     <Text style={styles.heading}>Daily feedback (UTC)</Text>
     <CopilotFeedbackTrendChart points={usage.feedbackTrend ?? []} />
-    <AppButton title="Export usage CSV" loading={exporting} disabled={loading || Boolean(rangeError)} onPress={() => { setExporting(true); setExportError(''); void exportCopilotUsage(period).catch(error => setExportError(error instanceof Error ? error.message : 'Export failed.')).finally(() => setExporting(false)); }} />
+    <AppButton title="Export usage CSV" loading={exporting} disabled={loading || loadError || Boolean(rangeError)} onPress={() => { if (exportingRef.current) return; exportingRef.current = true; setExporting(true); setExportError(''); void exportCopilotUsage(period).catch(error => setExportError(error instanceof Error ? error.message : 'Export failed.')).finally(() => { exportingRef.current = false; setExporting(false); }); }} />
     {exportError ? <Text style={styles.error} accessibilityRole="alert">{exportError}</Text> : null}
   </Card>;
 }

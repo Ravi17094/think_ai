@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { ApiError, apiData } from '@/api/http';
 import { CopilotFeedbackDashboard } from './CopilotFeedbackDashboard';
 
@@ -26,4 +26,29 @@ test('offers a retry after a server error', async () => {
   await waitFor(() => expect(screen.getByText('Could not load Copilot feedback.')).toBeTruthy());
   fireEvent.press(screen.getByText('Retry feedback'));
   await waitFor(() => expect(screen.getByText('No feedback received yet.')).toBeTruthy());
+});
+test('starts only one request when retry is pressed repeatedly', async () => {
+  let finish!: (value: unknown) => void;
+  api.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CopilotFeedbackDashboard />);
+  const retry = await screen.findByText('Retry feedback');
+  fireEvent.press(retry);
+  fireEvent.press(retry);
+  expect(api).toHaveBeenCalledTimes(2);
+  await act(async () => { finish({ up: 0, down: 0, total: 0, positivePercent: null }); });
+  expect(screen.getByText('No feedback received yet.')).toBeTruthy();
+});
+
+test('ignores a pending request after the dashboard unmounts', async () => {
+  let finish!: (value: unknown) => void;
+  let finishNew!: (value: unknown) => void;
+  api.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+  const view = render(<CopilotFeedbackDashboard />);
+  view.unmount();
+  render(<CopilotFeedbackDashboard />);
+  await act(async () => { finish({ up: 3, down: 1, total: 4, positivePercent: 75 }); });
+  expect(screen.queryByText('75% positive')).toBeNull();
+  await act(async () => { finishNew({ up: 0, down: 0, total: 0, positivePercent: null }); });
+  expect(screen.getByText('No feedback received yet.')).toBeTruthy();
 });

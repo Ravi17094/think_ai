@@ -25,7 +25,7 @@ test('sends settings to the API and reports the returned activation status', asy
   render(<CopilotConfigScreen />);
   await waitFor(() => expect(screen.getByText('Save test')).toBeTruthy());
   fireEvent.press(screen.getByText('Save test'));
-  await waitFor(() => expect(screen.getByText('Settings are active.')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('Settings are active on this server. Other servers may take up to 30 seconds to update.')).toBeTruthy());
   expect(api).toHaveBeenLastCalledWith('/admin/copilot-config', { method: 'PATCH', body: settings });
 });
 test('offers a retry after a loading failure', async () => {

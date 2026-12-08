@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import { apiData, apiRequest } from '@/api/http';
-import { getGradingQueue, gradeSubmission } from '@/api/staffApi';
+import { bulkGradeSubmissions, getGradingQueue, gradeSubmission } from '@/api/staffApi';
 import { flushAllPendingWork, renderWithProviders } from '@/tests/helpers';
 import { GradingQueueScreen } from './GradingQueueScreen';
 import { Alert } from 'react-native';
@@ -37,6 +37,79 @@ test('an explicitly entered zero remains a valid grade', async () => {
   fireEvent.changeText(screen.getByLabelText('Score for Learner'), '0');
   await act(async () => { fireEvent.press(screen.getByText('Save grade')); });
   expect(gradeSubmission).toHaveBeenCalledWith(21, 0, '', false);
+});
+
+test('keeps refresh and bulk save blocked until all individual saves finish', async () => {
+  let finishFirst!: (value: unknown) => void; let finishSecond!: (value: unknown) => void;
+  const first = { id: 21, learnerName: 'First', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [] };
+  const second = { ...first, id: 22, learnerName: 'Second' };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValue([first, second]);
+  (gradeSubmission as jest.Mock).mockReset()
+    .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve; }));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.press(screen.getByText('First'));
+    const firstSave = screen.getAllByText('Save grade')[0]!;
+    fireEvent.press(firstSave);
+    fireEvent.press(firstSave);
+    expect(gradeSubmission).toHaveBeenCalledTimes(1);
+    fireEvent.press(screen.getByText('Save selected (1)'));
+    expect(alert).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByText('Save grade'));
+    expect(gradeSubmission).toHaveBeenCalledTimes(2);
+    await act(async () => { finishFirst(first); });
+    fireEvent.press(screen.getByText('Refresh queue'));
+    expect(getGradingQueue).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Saving…')).toBeTruthy();
+    await act(async () => { finishSecond(second); });
+    fireEvent.press(screen.getByText('Refresh queue'));
+    await flushAllPendingWork();
+    expect(getGradingQueue).toHaveBeenCalledTimes(2);
+  } finally { alert.mockRestore(); }
+});
+
+test('a pending individual save prevents a previously opened bulk confirmation', async () => {
+  let finish!: (value: unknown) => void;
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [] };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValue([row]);
+  (gradeSubmission as jest.Mock).mockReset().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.press(screen.getByText('Learner'));
+    fireEvent.press(screen.getByText('Save selected (1)'));
+    const confirm = alert.mock.calls[0]?.[2]?.find(button => button.text === 'Save grades');
+    expect(confirm).toBeDefined();
+    fireEvent.press(screen.getByText('Save grade'));
+    await act(async () => { confirm?.onPress?.(); });
+    expect(bulkGradeSubmissions).not.toHaveBeenCalled();
+    await act(async () => { finish(row); });
+  } finally { alert.mockRestore(); }
+});
+
+test('a pending save prevents a previously opened refresh confirmation', async () => {
+  let finish!: (value: unknown) => void;
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [] };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValue([row]);
+  (gradeSubmission as jest.Mock).mockReset().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.changeText(screen.getByLabelText('Score for Learner'), '8');
+    fireEvent.press(screen.getByText('Refresh queue'));
+    const confirm = alert.mock.calls[0]?.[2]?.find(button => button.text === 'Discard and refresh');
+    expect(confirm).toBeDefined();
+    fireEvent.press(screen.getByText('Save grade'));
+    await act(async () => { confirm?.onPress?.(); });
+    expect(getGradingQueue).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ ...row, score: 8 }); });
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('8');
+  } finally { alert.mockRestore(); }
 });
 
 test('keeps each submission protected while its own AI suggestion is pending', async () => {
@@ -77,6 +150,28 @@ test('does not refresh the queue while an AI suggestion is pending', async () =>
   expect(getGradingQueue).toHaveBeenCalledTimes(1);
   await act(async () => { finish({ hint: 'Review the return value.' }); });
   expect(screen.getByLabelText('AI suggestion for Learner').props.value).toBe('Review the return value.');
+});
+
+test('a pending suggestion prevents a previously opened refresh confirmation', async () => {
+  let finish!: (value: { hint: string }) => void;
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: '', codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockReset().mockResolvedValue([row]);
+  (apiData as jest.Mock).mockReset().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.changeText(screen.getByLabelText('Score for Learner'), '8');
+    fireEvent.press(screen.getByText('Refresh queue'));
+    const confirm = alert.mock.calls[0]?.[2]?.find(button => button.text === 'Discard and refresh');
+    expect(confirm).toBeDefined();
+    fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', true);
+    await act(async () => { confirm?.onPress?.(); });
+    expect(getGradingQueue).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ hint: 'Review your answer.' }); });
+    expect(screen.getByLabelText('AI suggestion for Learner').props.value).toBe('Review your answer.');
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('8');
+  } finally { alert.mockRestore(); }
 });
 
 test('blocks edits during a refresh and clears stale selection when it completes', async () => {

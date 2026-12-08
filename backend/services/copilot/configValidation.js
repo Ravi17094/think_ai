@@ -9,7 +9,7 @@ function validateCopilotConfig(input) {
     return { valid: false, errors: { config: 'Configuration must be an object.' } };
   }
   for (const key of Object.keys(input)) {
-    if (!CONFIG_KEYS.includes(key)) errors[key] = 'Unknown configuration field.';
+    if (!CONFIG_KEYS.includes(key)) Object.defineProperty(errors, key, { value: 'Unknown configuration field.', enumerable: true, configurable: true, writable: true });
   }
   const rates = input.rateLimits;
   if (!rates || typeof rates !== 'object' || Array.isArray(rates)) {

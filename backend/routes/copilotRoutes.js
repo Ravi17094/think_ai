@@ -22,7 +22,11 @@ const { createForumCache } = require("../src/services/forum/perf/forumRedisCache
 const { streamChat } = require("../services/copilot/llmClient");
 const { createFeedbackService, tryRecordResponse } = require("../services/copilot/feedbackService");
 
+// The default export remains unmanaged. A managed instance can be created
+// explicitly after all policy dependencies and migrations are ready.
+function createCopilotRouter({ managed } = {}) {
 const router = express.Router();
+const configGate = feature => managed ? managed.httpGate(feature) : (_req, _res, next) => next();
 
 // ------------------------------------------------------------
 // Validation
@@ -111,11 +115,15 @@ const responseIdentity = async (userId, feature, latencyMs, usage) => {
     const responseId = await tryRecordResponse(feedbackService, userId, feature, latencyMs, usage);
     return responseId ? { responseId } : {};
 };
-router.post('/forum/:threadId/summary', ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), byUser), async (req, res) => {
+router.post('/forum/:threadId/summary', ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), byUser), async (req, res, next) => {
     try {
         const communityUser = await db.communityUser.findUnique({ where: { id: String(req.lmsUser.id) }, select: { banned: true } });
         if (communityUser?.banned) return res.status(403).json({ success: false, message: 'This account cannot access the community.' });
-        const result = await summarizeForum(req.params.threadId);
+        return next();
+    } catch (error) { return sendError(res, error); }
+}, configGate('summarize'), async (req, res) => {
+    try {
+        const result = await summarizeForum(req.params.threadId, undefined, req.copilotSettings);
         if (result.status !== 200) return res.status(result.status).json({ success: false, message: result.message });
         const identity = await responseIdentity(req.lmsUser.id, 'summarize', undefined, result.usage);
         return res.json({ success: true, data: { summary: result.summary, cached: result.cached, aiGenerated: true, ...identity } });
@@ -278,7 +286,7 @@ const wantsStream = (req) =>
  *       429: { $ref: '#/components/responses/CopilotRateLimited' }
  *       503: { $ref: '#/components/responses/CopilotUnavailable' }
  */
-router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), byUser), validate(chatSchema), async (req, res) => {
+router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), byUser), validate(chatSchema), configGate('chat'), async (req, res) => {
     const requestId = crypto.randomUUID();
     const session = req.input.sessionId || crypto.randomUUID();
     const tier = tierOf(req.lmsUser);
@@ -288,7 +296,7 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
 
     if (!wantsStream(req)) {
         try {
-            const result = await copilot.streamAnswer({ user: req.lmsUser, input: req.input, signal: controller.signal });
+            const result = await copilot.streamAnswer({ user: req.lmsUser, input: req.input, signal: controller.signal, modelOverride: req.copilotSettings?.model });
             const identity = await responseIdentity(req.lmsUser.id, 'chat', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens });
             res.setHeader("X-Request-Id", requestId);
             res.setHeader("X-Token-Count", String(result.tokenCount));
@@ -322,6 +330,7 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
             user: req.lmsUser,
             input: req.input,
             signal: controller.signal,
+            modelOverride: req.copilotSettings?.model,
             onToken: (token, index) => {
                 openStream();
                 send("token", { token, index });
@@ -396,13 +405,13 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
  *       429: { $ref: '#/components/responses/CopilotRateLimited' }
  *       503: { $ref: '#/components/responses/CopilotUnavailable' }
  */
-router.post("/hint", ...gate, validate(hintSchema), rateLimit(() => limiters.hint, (req) => `user:${req.lmsUser.id}:hint:${hintSessionOf(req)}`), async (req, res) => {
+router.post("/hint", ...gate, validate(hintSchema), rateLimit(() => limiters.hint, (req) => `user:${req.lmsUser.id}:hint:${hintSessionOf(req)}`), configGate('hint'), async (req, res) => {
     const controller = new AbortController();
     res.on("close", () => { if (!res.writableEnded) controller.abort(); });
     const hintSession = hintSessionOf(req);
     const hintsRemaining = req.rateLimit.remaining;
     try {
-        const result = await copilot.generateHint({ ...req.input, signal: controller.signal });
+        const result = await copilot.generateHint({ ...req.input, signal: controller.signal, modelOverride: req.copilotSettings?.model });
         const identity = await responseIdentity(req.lmsUser.id, 'hint', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens });
         aiAssistLog.record({
             feature: "playground_hint",
@@ -477,11 +486,12 @@ router.post(
     authorizeRoles("Admin", "Instructor"),
     rateLimit(() => limiters.generate, byUser),
     validate(generateSchema, (issue) => (issue.path[0] === "contentType" ? { allowedTypes: copilot.DRAFT_TYPES } : {})),
+    configGate('generate'),
     async (req, res) => {
         const controller = new AbortController();
         res.on("close", () => { if (!res.writableEnded) controller.abort(); });
         try {
-            const result = await copilot.generateDraft({ ...req.input, signal: controller.signal });
+            const result = await copilot.generateDraft({ ...req.input, signal: controller.signal, modelOverride: req.copilotSettings?.model });
             const identity = await responseIdentity(req.lmsUser.id, 'generate', result.metadata.latencyMs, result.metadata.tokenUsage);
             res.setHeader("X-Latency-Ms", String(result.metadata.latencyMs));
             if (result.metadata.tokenUsage.completionTokens !== null) res.setHeader("X-Token-Count", String(result.metadata.tokenUsage.completionTokens));
@@ -493,4 +503,7 @@ router.post(
 );
 
 router.use(require('./copilotFeedbackRoutes'));
-module.exports = router;
+return router;
+}
+module.exports = createCopilotRouter();
+module.exports.createCopilotRouter = createCopilotRouter;
