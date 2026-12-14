@@ -69,6 +69,8 @@ import { InstructorControlsScreen } from '@/screens/staff/InstructorControlsScre
 import { RbacMatrixScreen } from '@/screens/staff/RbacMatrixScreen';
 import { LiveStudioScreen } from '@/screens/staff/LiveStudioScreen';
 import { ThemeProvider, useTheme } from '@/theme/ThemeProvider';
+import { DEMO_MODE } from '@/demo/demoMode';
+import { DemoHomeScreen } from '@/demo/DemoHomeScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -132,7 +134,7 @@ function RootNavigator() {
       ref={navigationRef}
       theme={navigationTheme}>
       <Stack.Navigator
-        initialRouteName={!session.token ? 'Login' : workspaceRoute}
+        initialRouteName={DEMO_MODE ? 'DemoHome' : !session.token ? 'Login' : workspaceRoute}
         screenOptions={({ navigation }) => ({
           headerStyle: { backgroundColor: palette.surface },
           headerTintColor: palette.textPrimary,
@@ -144,7 +146,7 @@ function RootNavigator() {
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Open my workspace"
-                    onPress={() => navigation.navigate(workspaceRoute)}
+                    onPress={() => navigation.navigate(DEMO_MODE ? 'DemoHome' : workspaceRoute)}
                     style={{ padding: 8, minHeight: 44, justifyContent: 'center' }}>
                     <Text style={{ color: palette.textPrimary }}>Home</Text>
                   </Pressable>
@@ -159,6 +161,9 @@ function RootNavigator() {
               )
             : undefined,
         })}>
+        {DEMO_MODE ? (
+          <Stack.Screen name="DemoHome" component={DemoHomeScreen} options={{ title: 'Demo' }} />
+        ) : null}
         <Stack.Screen name="Login" component={LoginScreen} options={{ title: 'Sign in', headerShown: false }} />
         <Stack.Screen name="SignIn" component={LoginScreen} options={{ title: 'Sign in', headerShown: false }} />
         <Stack.Screen name="Register" component={RegisterScreen} options={{ title: 'Create account', headerShown: false }} />
@@ -225,7 +230,7 @@ export function App() {
 
   useEffect(() => {
     Promise.all([isOnboardingCompleted(), restoreSession()])
-      .then(([completed]) => setShowOnboarding(!completed))
+      .then(([completed]) => setShowOnboarding(!completed && !DEMO_MODE))
       .catch(() => setShowOnboarding(true))
       .finally(() => setChecking(false));
   }, []);
