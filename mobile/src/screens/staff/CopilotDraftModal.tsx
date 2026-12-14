@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { apiData, apiRequest } from '@/api/http';
 import { CopilotFeedback } from './CopilotFeedback';
@@ -8,7 +8,7 @@ import { useThemedStyles } from '@/theme/useThemedStyles';
 import { formatCopilotDraft } from './formatCopilotDraft';
 
 type DraftType = 'mcq' | 'prompt' | 'outline';
-type DraftResponse = { draft: unknown; raw?: string; aiDrafted: boolean; responseId?: string };
+type DraftResponse = { draft: unknown; raw?: string; aiDrafted: boolean; responseId?: string; metadata?: { model?: string } };
 type SavedDraft = { id: number; topic: string; contentType: DraftType; content: string };
 
 export function CopilotDraftModal() {
@@ -17,6 +17,8 @@ export function CopilotDraftModal() {
   const [topic, setTopic] = useState('');
   const [kind, setKind] = useState<DraftType>('mcq');
   const [draft, setDraft] = useState('');
+  const [isDemoDraft, setIsDemoDraft] = useState(false);
+  const [sourceUnknown, setSourceUnknown] = useState(false);
   const [draftSource, setDraftSource] = useState<{ topic: string; contentType: DraftType } | null>(null);
   const [responseId, setResponseId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -24,36 +26,46 @@ export function CopilotDraftModal() {
   const [notice, setNotice] = useState('');
   const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>([]);
   const [saving, setSaving] = useState(false);
+  const operationRef = useRef(false);
   const loadDrafts = async () => {
     try { setSavedDrafts(await apiData<SavedDraft[]>('/copilot/drafts')); }
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to load drafts.'); }
   };
   const saveDraft = async () => {
+    if (operationRef.current) return;
     if (!draft.trim()) { setError('There is no draft to save.'); return; }
     if (!draftSource || draftSource.topic !== topic.trim() || draftSource.contentType !== kind) {
       setError('Restore the draft’s original topic and content type, or generate a new draft.'); return;
     }
+    operationRef.current = true;
     setSaving(true); setError(''); setNotice('');
     try {
       await apiData<SavedDraft>('/copilot/drafts', { method: 'POST', body: { topic: topic.trim(), contentType: kind, content: draft } });
       setNotice('Saved as a private AI draft. It has not been published.');
       await loadDrafts();
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to save draft.'); }
-    finally { setSaving(false); }
+    finally { operationRef.current = false; setSaving(false); }
   };
   const generate = async () => {
+    if (operationRef.current) return;
     const requestedTopic = topic.trim(); const requestedKind = kind;
     if (requestedTopic.length < 10) { setError('Enter a topic of at least 10 characters.'); return; }
+    operationRef.current = true;
     setLoading(true); setError(''); setNotice('');
     try {
       const result = await apiData<DraftResponse>('/copilot/generate', { method: 'POST', body: { topic: requestedTopic, contentType: requestedKind } });
       if (!result.aiDrafted || (result.draft == null && !result.raw?.trim())) throw new Error('The server returned an empty draft.');
       setDraft(result.draft == null ? result.raw! : formatCopilotDraft(result.draft, requestedKind));
+      setIsDemoDraft(result.metadata?.model === 'thinkz-mock-llm-v1');
+      setSourceUnknown(typeof result.metadata?.model !== 'string' || !result.metadata.model.trim());
       setDraftSource({ topic: requestedTopic, contentType: requestedKind });
       setNotice('');
       setResponseId(result.responseId ?? null);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to generate draft.'); }
-    finally { setLoading(false); }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Unable to generate draft.';
+      setError(draft ? `${message} The previous draft is still shown; no new draft was generated.` : message);
+    }
+    finally { operationRef.current = false; setLoading(false); }
   };
   return <>
     <Pressable onPress={() => { setVisible(true); void loadDrafts(); }} accessibilityRole="button" style={styles.button}><Text style={styles.text}>Generate content with Copilot</Text></Pressable>
@@ -68,11 +80,13 @@ export function CopilotDraftModal() {
         <Pressable onPress={() => void generate()} disabled={loading || saving} style={styles.button} accessibilityRole="button"><Text style={styles.text}>{draft ? 'Regenerate draft' : 'Generate draft'}</Text></Pressable>
         {loading ? <ActivityIndicator accessibilityLabel="Generating draft" /> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {draft && isDemoDraft ? <Text accessibilityRole="alert" style={styles.error}>Demo response: this draft uses a mock AI model and may contain placeholder content.</Text> : null}
+        {draft && sourceUnknown ? <Text accessibilityRole="alert" style={styles.error}>The model source of this draft is not recorded. It may contain demo content; review it before use.</Text> : null}
         {draft ? <><Text style={styles.text}>AI-generated draft - review and edit before use</Text><TextInput accessibilityLabel="Edit AI-generated draft" multiline value={draft} editable={!loading && !saving} onChangeText={value => { setDraft(value); setNotice(''); }} style={[styles.input, styles.editor]} /><Pressable onPress={() => void saveDraft()} disabled={loading || saving} accessibilityRole="button" style={styles.button}><Text style={styles.text}>{saving ? 'Saving...' : 'Save private draft'}</Text></Pressable></> : null}
         {draft && responseId ? <CopilotFeedback responseId={responseId} onSubmit={async feedback => { await apiRequest('/copilot/feedback', { method: 'POST', body: feedback }); }} /> : null}
         {notice ? <Text accessibilityLiveRegion="polite" style={styles.text}>{notice}</Text> : null}
         {savedDrafts.length ? <Text style={styles.text}>Your saved private drafts</Text> : null}
-        {savedDrafts.map((item) => <Pressable key={item.id} accessibilityRole="button" disabled={loading || saving} style={styles.button} onPress={() => { setTopic(item.topic); setKind(item.contentType); setDraft(item.content); setDraftSource({ topic: item.topic, contentType: item.contentType }); setResponseId(null); setNotice('Loaded private AI draft.'); }}><Text style={styles.text}>{item.topic} ({item.contentType})</Text></Pressable>)}
+        {savedDrafts.map((item) => <Pressable key={item.id} accessibilityRole="button" disabled={loading || saving} style={styles.button} onPress={() => { setTopic(item.topic); setKind(item.contentType); setDraft(item.content); setIsDemoDraft(false); setSourceUnknown(true); setDraftSource({ topic: item.topic, contentType: item.contentType }); setResponseId(null); setNotice('Loaded private AI draft.'); }}><Text style={styles.text}>{item.topic} ({item.contentType})</Text></Pressable>)}
         <Pressable onPress={() => setVisible(false)} accessibilityRole="button" style={styles.button}><Text style={styles.text}>Close</Text></Pressable>
       </ScrollView>
       </SafeAreaView>

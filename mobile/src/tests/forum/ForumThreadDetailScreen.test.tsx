@@ -82,6 +82,20 @@ function flattenStyle(style: unknown): Record<string, number> {
 }
 
 describe('ForumThreadDetailScreen', () => {
+  it('ignores rapid duplicate summary requests', async () => {
+    const client = buildClient(); let finish!: (value: { summary: string }) => void;
+    (client.fetchThreadDetail as jest.Mock).mockResolvedValue(buildThreadDetail({ replyCount: 11 }));
+    const summary = jest.spyOn(http, 'apiData').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    try {
+      await loadThread(client);
+      const button = screen.getByTestId('summarize-thread');
+      act(() => { fireEvent.press(button); fireEvent.press(button); });
+      expect(summary).toHaveBeenCalledTimes(1);
+      await act(async () => { finish({ summary: 'One summary' }); });
+      expect(screen.getByText('AI-generated summary: One summary')).toBeTruthy();
+    } finally { summary.mockRestore(); }
+  });
+
   it('clears the displayed summary after a reply is posted', async () => {
     const client = buildClient();
     (client.fetchThreadDetail as jest.Mock).mockResolvedValue(buildThreadDetail({ replyCount: 11 }));

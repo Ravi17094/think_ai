@@ -64,14 +64,18 @@ export function ForumThreadDetailScreen({ route }: ScreenProps<'ForumThread'>) {
   const [summaryResponseId, setSummaryResponseId] = useState<string | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const summaryRequest = useRef(0);
+  const summaryBusy = useRef(false);
 
   useEffect(() => {
     summaryRequest.current += 1;
+    summaryBusy.current = false;
     setSummary(null); setSummaryResponseId(null); setSummaryLoading(false);
     return () => { summaryRequest.current += 1; };
   }, [threadId]);
 
   const summarize = async () => {
+    if (summaryBusy.current) return;
+    summaryBusy.current = true;
     const requestId = ++summaryRequest.current;
     setSummaryLoading(true);
     setCommunityActionError(null);
@@ -83,7 +87,7 @@ export function ForumThreadDetailScreen({ route }: ScreenProps<'ForumThread'>) {
       setSummaryResponseId(result.responseId ?? null);
     } catch (cause) {
       if (requestId === summaryRequest.current) setCommunityActionError(cause instanceof Error ? cause.message : 'Could not summarize this thread.');
-    } finally { if (requestId === summaryRequest.current) setSummaryLoading(false); }
+    } finally { if (requestId === summaryRequest.current) { summaryBusy.current = false; setSummaryLoading(false); } }
   };
 
   const activeReply = replies.find((reply) => reply.id === activeReplyId) ?? null;
@@ -97,6 +101,7 @@ export function ForumThreadDetailScreen({ route }: ScreenProps<'ForumThread'>) {
     try {
       await submitReply(body, activeReplyId);
       summaryRequest.current += 1;
+      summaryBusy.current = false;
       setSummary(null); setSummaryResponseId(null); setSummaryLoading(false);
       setReplyBody('');
       setActiveReplyId(null);

@@ -3,7 +3,7 @@ import { apiData, apiRequest } from '@/api/http';
 import { bulkGradeSubmissions, getGradingQueue, gradeSubmission } from '@/api/staffApi';
 import { flushAllPendingWork, renderWithProviders } from '@/tests/helpers';
 import { GradingQueueScreen } from './GradingQueueScreen';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 
 jest.mock('@/api/http', () => ({ ApiError: class extends Error {}, apiData: jest.fn(), apiRequest: jest.fn() }));
 jest.mock('@/api/staffApi', () => ({ getGradingQueue: jest.fn(), gradeSubmission: jest.fn(), bulkGradeSubmissions: jest.fn() }));
@@ -276,6 +276,107 @@ test('discarding an unapplied suggestion leaves manual feedback intact', async (
   fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', false);
   expect(screen.queryByLabelText('AI suggestion for Learner')).toBeNull();
   expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Manual feedback');
+});
+
+test('web confirmation keeps or clears applied AI feedback when switching it off', async () => {
+  const platform = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  const confirmDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+  const confirm = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+  Object.defineProperty(globalThis, 'confirm', { configurable: true, value: confirm });
+  try {
+    const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Applied feedback', aiAssisted: true, codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+    (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', false);
+    expect(screen.getByLabelText('AI feedback').props.value).toBe(true);
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Applied feedback');
+    fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', false);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('AI feedback').props.value).toBe(false);
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('');
+  } finally {
+    if (platform) Object.defineProperty(Platform, 'OS', platform);
+    if (confirmDescriptor) Object.defineProperty(globalThis, 'confirm', confirmDescriptor);
+    else Reflect.deleteProperty(globalThis, 'confirm');
+  }
+});
+
+test('native confirmation clears applied AI feedback only after approval', async () => {
+  const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Applied feedback', aiAssisted: true, codingAnswers: [{ code: 'return x', language: 'javascript', question: 'Return x' }] };
+  (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', false);
+    expect(screen.getByLabelText('AI feedback').props.value).toBe(true);
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Applied feedback');
+    const buttons = alert.mock.calls[0]?.[2];
+    expect(buttons?.find(button => button.text === 'Cancel')?.style).toBe('cancel');
+    fireEvent(screen.getByLabelText('AI feedback'), 'valueChange', false);
+    await act(async () => { buttons?.find(button => button.text === 'Clear feedback')?.onPress?.(); });
+    expect(screen.getByLabelText('AI feedback').props.value).toBe(false);
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('');
+    expect(gradeSubmission).not.toHaveBeenCalled();
+  } finally { alert.mockRestore(); }
+});
+
+test('web refresh preserves unsaved edits on cancel and reloads only after confirmation', async () => {
+  const platform = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  const confirmDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+  const confirm = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+  Object.defineProperty(globalThis, 'confirm', { configurable: true, value: confirm });
+  try {
+    const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Saved feedback', codingAnswers: [] };
+    (getGradingQueue as jest.Mock).mockReset().mockResolvedValue([row]);
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.changeText(screen.getByLabelText('Score for Learner'), '8');
+    fireEvent.changeText(screen.getByPlaceholderText('Feedback for learner'), 'Unsaved feedback');
+    fireEvent.press(screen.getByText('Refresh queue'));
+    expect(getGradingQueue).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('8');
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Unsaved feedback');
+    await act(async () => { fireEvent.press(screen.getByText('Refresh queue')); });
+    await flushAllPendingWork();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(getGradingQueue).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('Score for Learner').props.value).toBe('5');
+    expect(screen.getByPlaceholderText('Feedback for learner').props.value).toBe('Saved feedback');
+  } finally {
+    if (platform) Object.defineProperty(Platform, 'OS', platform);
+    if (confirmDescriptor) Object.defineProperty(globalThis, 'confirm', confirmDescriptor);
+    else Reflect.deleteProperty(globalThis, 'confirm');
+  }
+});
+
+test('web bulk grading saves only after confirmation', async () => {
+  const platform = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  const confirmDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+  const confirm = jest.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+  Object.defineProperty(globalThis, 'confirm', { configurable: true, value: confirm });
+  try {
+    const row = { id: 21, learnerName: 'Learner', assessmentTitle: 'Code', totalMarks: 10, score: 5, feedback: 'Feedback', codingAnswers: [] };
+    (getGradingQueue as jest.Mock).mockResolvedValue([row]);
+    (bulkGradeSubmissions as jest.Mock).mockResolvedValue([row]);
+    renderWithProviders(<GradingQueueScreen />);
+    await flushAllPendingWork();
+    fireEvent.press(screen.getByText('Learner'));
+    fireEvent.press(screen.getByText('Save selected (1)'));
+    expect(bulkGradeSubmissions).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(screen.getByText('Save selected (1)')); });
+    await flushAllPendingWork();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(bulkGradeSubmissions).toHaveBeenCalledWith([{ id: 21, score: 5, feedback: 'Feedback', aiAssisted: false }]);
+  } finally {
+    if (platform) Object.defineProperty(Platform, 'OS', platform);
+    if (confirmDescriptor) Object.defineProperty(globalThis, 'confirm', confirmDescriptor);
+    else Reflect.deleteProperty(globalThis, 'confirm');
+  }
 });
 
 test('does not show AI grading controls for noncoding submissions', async () => {

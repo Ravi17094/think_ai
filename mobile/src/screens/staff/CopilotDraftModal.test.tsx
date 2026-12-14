@@ -74,6 +74,28 @@ test('shows a server failure without claiming the draft was saved', async () => 
   expect(screen.queryByText('Save private draft')).toBeNull();
 });
 
+test('identifies a draft returned by the configured mock model as demo content', async () => {
+  api.mockResolvedValueOnce([]).mockResolvedValueOnce({ aiDrafted: true, draft: 'Placeholder', metadata: { model: 'thinkz-mock-llm-v1' } });
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  fireEvent.press(screen.getByText('Generate draft'));
+  await waitFor(() => expect(screen.getByText('Demo response: this draft uses a mock AI model and may contain placeholder content.')).toBeTruthy());
+});
+
+test('explains that the existing edited draft remains after regeneration fails', async () => {
+  api.mockResolvedValueOnce([]).mockResolvedValueOnce({ aiDrafted: true, draft: 'Original draft' }).mockRejectedValueOnce(new Error('Server is starting.'));
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  fireEvent.press(screen.getByText('Generate draft'));
+  await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft')).toBeTruthy());
+  fireEvent.changeText(screen.getByLabelText('Edit AI-generated draft'), 'My edited draft');
+  fireEvent.press(screen.getByText('Regenerate draft'));
+  await waitFor(() => expect(screen.getByText('Server is starting. The previous draft is still shown; no new draft was generated.')).toBeTruthy());
+  expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('My edited draft');
+});
+
 test('keeps raw model output available for review when structured parsing fails', async () => {
   api.mockResolvedValueOnce([]).mockResolvedValueOnce({ aiDrafted: true, draft: null, raw: 'Review this draft' });
   render(<CopilotDraftModal />);
@@ -83,6 +105,15 @@ test('keeps raw model output available for review when structured parsing fails'
   await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('Review this draft'));
 });
 
+test('warns when a generated draft has no model metadata', async () => {
+  api.mockResolvedValueOnce([]).mockResolvedValueOnce({ aiDrafted: true, draft: 'Unverified content' });
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  fireEvent.press(screen.getByText('Generate draft'));
+  await waitFor(() => expect(screen.getByText('The model source of this draft is not recorded. It may contain demo content; review it before use.')).toBeTruthy());
+});
+
 test('reopens a saved private draft for editing and saving', async () => {
   api.mockResolvedValueOnce([{ id: 1, topic: 'Binary search trees', contentType: 'outline', content: 'Saved content' }])
     .mockResolvedValueOnce({ id: 2 }).mockResolvedValueOnce([]);
@@ -90,6 +121,7 @@ test('reopens a saved private draft for editing and saving', async () => {
   fireEvent.press(screen.getByText('Generate content with Copilot'));
   await waitFor(() => expect(screen.getByText('Binary search trees (outline)')).toBeTruthy());
   fireEvent.press(screen.getByText('Binary search trees (outline)'));
+  expect(screen.getByText('The model source of this draft is not recorded. It may contain demo content; review it before use.')).toBeTruthy();
   fireEvent.changeText(screen.getByLabelText('Edit AI-generated draft'), 'Updated content');
   fireEvent.press(screen.getByText('Save private draft'));
   await waitFor(() => expect(api).toHaveBeenCalledWith('/copilot/drafts', { method: 'POST', body: { topic: 'Binary search trees', contentType: 'outline', content: 'Updated content' } }));
@@ -140,6 +172,30 @@ test('does not allow edits or another generation while generation is pending', a
   expect(screen.getByLabelText('Topic').props.editable).toBe(false);
   fireEvent.press(screen.getByText('Generate draft'));
   expect(api.mock.calls.filter(([path]) => path === '/copilot/generate')).toHaveLength(1);
+});
+
+test('ignores rapid duplicate generation requests before the screen rerenders', async () => {
+  api.mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise(() => {}));
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  await act(async () => {});
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  const button = screen.getByText('Generate draft');
+  act(() => { fireEvent.press(button); fireEvent.press(button); });
+  expect(api.mock.calls.filter(([path]) => path === '/copilot/generate')).toHaveLength(1);
+});
+
+test('ignores rapid duplicate private draft saves before the screen rerenders', async () => {
+  api.mockResolvedValueOnce([]).mockResolvedValueOnce({ aiDrafted: true, draft: 'Draft' }).mockImplementationOnce(() => new Promise(() => {}));
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  await act(async () => {});
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  fireEvent.press(screen.getByText('Generate draft'));
+  await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft')).toBeTruthy());
+  const button = screen.getByText('Save private draft');
+  act(() => { fireEvent.press(button); fireEvent.press(button); });
+  expect(api.mock.calls.filter(([path, options]) => path === '/copilot/drafts' && options?.method === 'POST')).toHaveLength(1);
 });
 
 test('clears the saved confirmation when the draft is edited again', async () => {
