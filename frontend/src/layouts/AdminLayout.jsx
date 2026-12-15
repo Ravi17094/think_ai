@@ -4,6 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { logout } from '../features/auth/authSlice';
 import { useTheme } from '../components/ThemeContext';
 import Branding from '../components/auth/Branding';
+import CopilotChat from '../components/copilot/CopilotChat';
 import NotificationDropdown from '../components/preferenceNotification/PreferenceNotificationsDropDown';
 import { selectUnreadCount } from '../features/preferenceNotification/preferenceNotificationSlice';
 
@@ -229,6 +230,7 @@ export default function AdminLayout() {
           <Outlet />
         </main>
       </div>
+      <CopilotChat />
     </div>
   );
 }

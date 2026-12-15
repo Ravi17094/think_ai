@@ -81,6 +81,7 @@ async function* streamChat({ messages, maxTokens = 600, temperature = 0.3, signa
 
     if (key.startsWith("mock-")) {
         yield* require("./mockLlm").mockStream({ messages, signal });
+        if (signal?.aborted) throw new CopilotError(499, "CLIENT_CLOSED", "Request cancelled.");
         return;
     }
 

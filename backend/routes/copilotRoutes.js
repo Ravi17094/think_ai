@@ -37,9 +37,10 @@ const chatSchema = z.object({
     question: z.string().trim().min(1, "question is required").max(2000, "question must be at most 2000 characters"),
     contextType: z.enum(copilot.CONTEXT_TYPES, { message: `contextType must be one of: ${copilot.CONTEXT_TYPES.join(", ")}` }),
     lessonId: z.coerce.number().int().positive("lessonId must be a positive integer").optional(),
+    videoTimestampSeconds: z.number().int().min(0).max(86400).optional(),
     sessionId: sessionId.optional(),
     stream: z.boolean().optional(),
-});
+}).refine((value) => value.videoTimestampSeconds === undefined || (value.contextType === 'lesson' && value.lessonId !== undefined), { message: 'Video timestamp requires a lesson.', path: ['videoTimestampSeconds'] });
 
 const hintSchema = z.object({
     codeSnippet: z.string({ message: "codeSnippet is required" }).min(1, "codeSnippet is required").max(20000, "codeSnippet must be at most 20000 characters"),
@@ -252,6 +253,7 @@ const wantsStream = (req) =>
  *               question: { type: string, minLength: 1, maxLength: 2000, example: "Why does my loop run one time too many?" }
  *               contextType: { type: string, enum: [lesson, code, forum, dashboard, instructor, general], example: lesson }
  *               lessonId: { type: integer, minimum: 1, example: 1 }
+ *               videoTimestampSeconds: { type: integer, minimum: 0, maximum: 86400, description: Playback position in seconds; requires lesson context and lessonId. }
  *               sessionId: { type: string, pattern: "^[A-Za-z0-9_-]+$", maxLength: 64, example: "player-42" }
  *               stream: { type: boolean, default: true }
  *           examples:
