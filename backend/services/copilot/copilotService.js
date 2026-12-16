@@ -9,6 +9,8 @@
  *                   tagged AI-drafted (J-07)
  */
 const { streamChat } = require("./llmClient");
+const { trackInteraction } = require("./interactionAnalytics");
+const { recordLessonDiscussion } = require("./recommendationService");
 const contextService = require("./contextService");
 
 const CONTEXT_TYPES = Object.freeze(["lesson", "code", "forum", "dashboard", "instructor", "general"]);
@@ -27,8 +29,12 @@ const SYSTEM_PROMPTS = {
     general: "Answer general learning and study questions.",
 };
 
-function buildMessages({ question, contextType, context, videoTimestampSeconds }) {
-    const system = `${BASE_RULES}\n\n${SYSTEM_PROMPTS[contextType] || SYSTEM_PROMPTS.general}`;
+function buildMessages({ question, contextType, context, videoTimestampSeconds, videoSummary = false, transcriptTruncated = false }) {
+    const summaryRules = videoSummary
+        ? "\nSummarize only what the supplied video transcript says in a few clear bullet points. Do not invent video content from the lesson title or general knowledge. " +
+          (transcriptTruncated ? "Only an excerpt is supplied. Start by clearly saying this summary covers an excerpt, not the entire video." : "")
+        : "";
+    const system = `${BASE_RULES}\n\n${SYSTEM_PROMPTS[contextType] || SYSTEM_PROMPTS.general}${summaryRules}`;
     const messages = [{ role: "system", content: system }];
     if (context) {
         messages.push({
@@ -51,8 +57,21 @@ function buildMessages({ question, contextType, context, videoTimestampSeconds }
  */
 async function streamAnswer({ user, input, onToken, signal, modelOverride }) {
     const started = Date.now();
-    const context = await contextService.getContext({ lessonId: input.lessonId, contextType: input.contextType, user });
-    const messages = buildMessages({ question: input.question, contextType: input.contextType, context, videoTimestampSeconds: input.videoTimestampSeconds });
+    const { context, quality, transcript, transcriptTruncated } = await contextService.getContext({ lessonId: input.lessonId, contextType: input.contextType, user });
+    const videoSummary = input.contextType === "lesson" && /\b(summary|summari[sz]e|summari[sz]ation)\b|short\s+(mein|me|main)\b/i.test(input.question);
+    if (videoSummary && !transcript?.trim()) {
+        const answer = "A transcript is not available for this video yet. Ask your instructor to add the lesson transcript so I can summarize the video accurately.";
+        onToken?.(answer, 0);
+        const latencyMs = Date.now() - started;
+        return { answer, responseId: null, contextQualityScore: quality?.score ?? null,
+            tokenCount: 0, promptTokens: 0, completionTokens: 0, streamedChunks: 1,
+            latencyMs, firstTokenLatencyMs: latencyMs };
+    }
+    const timestamp = input.videoTimestampSeconds ?? (input.videoTimestamp === undefined ? undefined : Math.floor(input.videoTimestamp));
+    const messages = buildMessages({ question: input.question, contextType: input.contextType,
+        context: videoSummary ? `Lesson transcript:\n${transcript}` : context,
+        videoTimestampSeconds: input.contextType === 'lesson' && input.lessonId ? timestamp : undefined,
+        videoSummary, transcriptTruncated });
 
     let answer = "";
     let streamed = 0;
@@ -70,13 +89,29 @@ async function streamAnswer({ user, input, onToken, signal, modelOverride }) {
         }
     }
 
+    if (input.lessonId && answer.trim()) {
+        try {
+            await recordLessonDiscussion(user.id, input.lessonId);
+        } catch (error) {
+            console.warn("[copilot] Could not save lesson activity:", error.code || error.name);
+        }
+    }
+
+    const tokenCount = usage?.completionTokens ?? streamed;
+    const latencyMs = Date.now() - started;
+    const responseId = answer.trim() ? trackInteraction({
+        userId: user.id, lessonId: input.lessonId, question: input.question, kind: "chat", tokenCount, latencyMs,
+    }) : null;
+
     return {
         answer,
-        tokenCount: usage?.completionTokens ?? streamed,
+        responseId,
+        contextQualityScore: quality?.score ?? null,
+        tokenCount,
         promptTokens: usage?.promptTokens ?? null,
         completionTokens: usage?.completionTokens ?? null,
         streamedChunks: streamed,
-        latencyMs: Date.now() - started,
+        latencyMs,
         firstTokenLatencyMs,
     };
 }

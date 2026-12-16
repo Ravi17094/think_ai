@@ -60,6 +60,7 @@ let session: SessionState = {
 
 const listeners = new Set<SessionListener>();
 let restorePromise: Promise<SessionState> | null = null;
+let sessionRevision = 0;
 let signOutCleanup: (() => Promise<void>) | null = null;
 
 /**
@@ -76,6 +77,7 @@ export function registerSignOutCleanup(cleanup: () => Promise<void>): () => void
 }
 
 function publish(next: SessionState): void {
+  sessionRevision++;
   session = next;
   listeners.forEach((listener) => listener(session));
 }
@@ -131,6 +133,7 @@ export function restoreSession(): Promise<SessionState> {
     restorePromise = Promise.resolve(DEMO_SESSION);
   }
   if (restorePromise === null) {
+    const restoringRevision = sessionRevision;
     restorePromise = Promise.all([
       readPersisted(USER_ID_KEY),
       readPersisted(AUTH_TOKEN_KEY),
@@ -160,10 +163,11 @@ export function restoreSession(): Promise<SessionState> {
           profile,
           persistenceError: null,
         };
-        session = next;
+        if (sessionRevision === restoringRevision) session = next;
         return next;
       })
       .catch(() => {
+        if (sessionRevision !== restoringRevision) return session;
         const next: SessionState = {
           ...session,
           isSignedIn: false,
@@ -171,11 +175,11 @@ export function restoreSession(): Promise<SessionState> {
           persistenceError:
             'Saved credentials could not be read securely. Please sign in again.',
         };
-        session = next;
+        if (sessionRevision === restoringRevision) session = next;
         return next;
       });
   }
-  return restorePromise;
+  return restorePromise.then(() => session);
 }
 
 async function clearPersistedCredentials(): Promise<void> {
@@ -285,5 +289,6 @@ export function __resetSessionForTests(): void {
     persistenceError: null,
   };
   restorePromise = null;
+  sessionRevision = 0;
   listeners.clear();
 }

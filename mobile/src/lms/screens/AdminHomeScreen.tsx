@@ -1,3 +1,4 @@
+import { ContextQualityPanel } from "./ContextQualityPanel";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { AppButton } from "@/components/common/AppButton";
@@ -49,6 +50,7 @@ export function AdminHomeScreen({ navigation }: ScreenProps<"AdminHome">) {
       <CopilotFeedbackDashboard />
       <CopilotUsageDashboard />
       <CopilotConfigEntry onOpen={() => navigation.navigate('CopilotConfig')} />
+      <ContextQualityPanel />
       <View style={styles.row}>
         <AppButton
           title="My account"

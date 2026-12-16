@@ -38,6 +38,7 @@ const feedbackService = createFeedbackService(prisma);
 
 const askSchema = z.object({
     question: z.string().trim().min(1, "question is required").max(2000),
+    videoTimestamp: z.number().finite().nonnegative().optional(),
     contextType: z.enum(copilot.CONTEXT_TYPES, { message: `contextType must be one of: ${copilot.CONTEXT_TYPES.join(", ")}` }),
     lessonId: z.coerce.number().int().positive().optional(),
     videoTimestamp: z.number().finite().min(0).max(86400).optional(),
@@ -149,11 +150,10 @@ async function handleAsk(nsp, socket, payload, ack, policy) {
         const responseId = process.env.COPILOT_FEEDBACK_ENABLED === 'true' ? await tryRecordResponse(feedbackService, user.id, 'chat', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens }) : null;
         const identity = responseId ? { responseId } : {};
         const summary = {
+            ...(result.responseId ? { interactionId: result.responseId } : {}),
             tokenCount: result.tokenCount,
-            latencyMs: Date.now() - started,
-            firstTokenLatencyMs,
             latencyMs: Math.max(result.latencyMs, Date.now() - started),
-            firstTokenLatencyMs: result.firstTokenLatencyMs,
+            firstTokenLatencyMs: result.firstTokenLatencyMs ?? firstTokenLatencyMs,
             ...identity,
         };
         const final = sessionStore.finish(sessionId, summary);

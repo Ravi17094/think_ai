@@ -35,6 +35,7 @@ const sessionId = z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/, "se
 
 const chatSchema = z.object({
     question: z.string().trim().min(1, "question is required").max(2000, "question must be at most 2000 characters"),
+    videoTimestamp: z.number().finite().nonnegative().optional(),
     contextType: z.enum(copilot.CONTEXT_TYPES, { message: `contextType must be one of: ${copilot.CONTEXT_TYPES.join(", ")}` }),
     lessonId: z.coerce.number().int().positive("lessonId must be a positive integer").optional(),
     videoTimestampSeconds: z.number().int().min(0).max(86400).optional(),
@@ -273,9 +274,9 @@ const wantsStream = (req) =>
  *           RateLimit-Remaining: { description: Requests left in this window, schema: { type: integer } }
  *         content:
  *           text/event-stream:
- *             example: "event: meta\ndata: {\"requestId\":\"…\",\"sessionId\":\"player-42\",\"contextType\":\"lesson\",\"tier\":\"free\"}\n\nevent: token\ndata: {\"token\":\"Hello\",\"index\":0}\n\nevent: done\ndata: {\"tokenCount\":42,\"latencyMs\":1830}\n\n"
+ *             example: "event: meta\ndata: {\"requestId\":\"â€¦\",\"sessionId\":\"player-42\",\"contextType\":\"lesson\",\"tier\":\"free\"}\n\nevent: token\ndata: {\"token\":\"Hello\",\"index\":0}\n\nevent: done\ndata: {\"tokenCount\":42,\"latencyMs\":1830}\n\n"
  *           application/json:
- *             example: { success: true, data: { answer: "A closure is…", tokenCount: 42, latencyMs: 1830, firstTokenLatencyMs: 310, sessionId: "player-42", tier: free } }
+ *             example: { success: true, data: { answer: "A closure isâ€¦", tokenCount: 42, latencyMs: 1830, firstTokenLatencyMs: 310, sessionId: "player-42", tier: free } }
  *       400:
  *         description: Invalid input (Zod validation)
  *         content:
@@ -303,7 +304,8 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
             res.setHeader("X-Request-Id", requestId);
             res.setHeader("X-Token-Count", String(result.tokenCount));
             res.setHeader("X-Latency-Ms", String(result.latencyMs));
-            return res.json({ success: true, data: { ...result, sessionId: session, requestId, tier, ...identity } });
+            const { responseId: interactionId, ...answerResult } = result;
+            return res.json({ success: true, data: { ...answerResult, ...(interactionId ? { interactionId } : {}), sessionId: session, requestId, tier, ...identity } });
         } catch (error) {
             return sendError(res, error);
         }
@@ -339,9 +341,9 @@ router.post("/chat", ...gate, rateLimit((req) => chatLimiterFor(req.lmsUser), by
             },
         });
         openStream();
-        const { answer, ...stats } = result;
+        const { answer, responseId: interactionId, ...stats } = result;
         const identity = await responseIdentity(req.lmsUser.id, 'chat', result.latencyMs, { promptTokens: result.promptTokens, completionTokens: result.completionTokens });
-        send("done", { ...stats, sessionId: session, ...identity });
+        send("done", { ...stats, ...(interactionId ? { interactionId } : {}), sessionId: session, ...identity });
         res.addTrailers({
             "X-Token-Count": String(result.tokenCount),
             "X-Latency-Ms": String(result.latencyMs),
@@ -504,7 +506,125 @@ router.post(
     }
 );
 
+
+/**
+ * @swagger
+ * /api/copilot/recommendations:
+ *   get:
+ *     summary: Three next lessons based on the signed-in learner's progress and results
+ *     tags: [Copilot]
+ *     security: [{bearerAuth: []}]
+ *     responses:
+ *       200:
+ *         description: Exactly three lesson recommendations, or an empty list when insufficient data
+ */
+router.get("/recommendations", ...gate, async (req, res) => {
+    try {
+        const { recommendations } = require("../services/copilot/recommendationService");
+        res.json({ success: true, data: await recommendations(req.lmsUser) });
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
+/**
+ * @swagger
+ * /api/copilot/study-plan/{userId}:
+ *   get:
+ *     summary: Ordered study plan for the authenticated learner
+ *     tags: [Copilot]
+ *     security: [{bearerAuth: []}]
+ *     parameters:
+ *       - in: path
+ *         name: userId
+ *         required: true
+ *         schema: {type: integer, minimum: 1}
+ *     responses:
+ *       200:
+ *         description: Up to five eligible lessons with position and rationale; empty when no lessons qualify
+ *       401:
+ *         description: Authentication required or account unavailable
+ *       403:
+ *         description: Missing Copilot permission or requested plan belongs to another account
+ */
+router.get("/study-plan/:userId", ...gate, async (req, res) => {
+    if (String(req.lmsUser.id) !== req.params.userId) {
+        return res.status(403).json({ success: false, code: "PERMISSION_DENIED", message: "Study plans are private." });
+    }
+    try {
+        const { studyPlan } = require("../services/copilot/studyPlanService");
+        res.json({ success: true, data: await studyPlan(req.lmsUser) });
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
+const feedbackSchema = z.object({ responseId: z.string().uuid(), rating: z.union([z.literal(-1), z.literal(1)]) });
+router.post("/feedback", ...gate, (req, res, next) => {
+    if (typeof req.body?.rating !== 'number') return next('route');
+    return validate(feedbackSchema)(req, res, next);
+}, async (req, res) => {
+    try {
+        const db = require("../config/database");
+        const { responseId, rating } = req.input;
+        const updated = await db.copilotInteraction.updateMany({
+            where: { id: responseId, userId: req.lmsUser.id },
+            data: { feedbackRating: rating },
+        });
+        if (!updated.count) {
+            return res.status(404).json({ success: false, code: "RESPONSE_NOT_FOUND", message: "Copilot response not found." });
+        }
+        res.json({ success: true, data: { responseId, rating } });
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
+/**
+ * @swagger
+ * /api/copilot/context-quality/{lessonId}:
+ *   get:
+ *     summary: Inspect lesson context quality and remediation suggestions (Admin)
+ *     tags: [Copilot]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: lessonId
+ *         required: true
+ *         schema: { type: integer, minimum: 1 }
+ *     responses:
+ *       200: { description: "Quality score, flags, transcript coverage and remediation suggestions" }
+ *       400: { description: Invalid lesson ID }
+ *       401: { description: Sign in required }
+ *       403: { description: Admin role required }
+ *       404: { description: Lesson not found }
+ */
+router.get("/context-quality/:lessonId", authenticateToken, authorizeRoles("ADMIN"), async (req, res) => {
+    const lessonId = Number(req.params.lessonId);
+    if (!Number.isSafeInteger(lessonId) || lessonId < 1) {
+        return res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Invalid lesson ID." });
+    }
+    try {
+        const { getContext } = require("../services/copilot/contextService");
+        const { quality } = await getContext({ lessonId, contextType: "lesson", user: req.lmsUser });
+        res.json({ success: true, data: quality });
+    } catch (error) {
+        sendError(res, error);
+    }
+});
+
 router.use(require('./copilotFeedbackRoutes'));
+
+// Keep this namespace out of the unrelated /api module's account middleware.
+// An unavailable endpoint is a routing problem, not a deleted learner account.
+router.use((_req, res) => res.status(404).json({
+    success: false,
+    code: "COPILOT_ROUTE_NOT_FOUND",
+    message: "This Copilot endpoint is not available on this server.",
+}));
+
+
 return router;
 }
 module.exports = createCopilotRouter();
