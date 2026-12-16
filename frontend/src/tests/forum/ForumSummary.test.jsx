@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import ForumSummary from '../../components/forum/ForumSummary';
+import ForumSummary from '../../components/copilot/ForumSummary';
 import api from '../../api/axios';
 
 vi.mock('../../api/axios', () => ({ default: { post: vi.fn() } }));

@@ -6,7 +6,7 @@ import DiscussionDetails from "../../components/forum/DiscussionDetails";
 import CommentList from "../../components/forum/CommentList";
 import CommentForm from "../../components/forum/CommentForm";
 import NotificationToast from "../../components/forum/NotificationToast";
-import ForumSummary from "../../components/forum/ForumSummary";
+import ForumSummary from "../../components/copilot/ForumSummary";
 import { fetchDiscussionById, flagDiscussion, setDiscussionSolved, fetchComments, postComment } from "../../services/forumApi";
 import { useVoting } from "../../hooks/useVoting";
 import { useBookmarks } from "../../hooks/useBookmarks";

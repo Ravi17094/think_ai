@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import api from '../../api/axios';
-import CopilotFeedback from '../copilot/CopilotFeedback';
+import CopilotFeedback from './CopilotFeedback';
 
 export default function ForumSummary({ threadId, replyCount }) {
   const [summary, setSummary] = useState('');
