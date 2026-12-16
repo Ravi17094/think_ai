@@ -37,3 +37,26 @@ it('sends the selected lesson ID in lesson mode', async () => {
   expect(await screen.findByText('Lesson answer.')).toBeInTheDocument();
   expect(streamCopilot).toHaveBeenCalledWith({ question: 'Explain this topic', contextType: 'lesson', lessonId: 42, videoTimestampSeconds: 83 }, expect.objectContaining({ onToken: expect.any(Function) }));
 });
+
+it('offers feedback after a recorded non-streamed response', async () => {
+  api.post.mockResolvedValueOnce({ data: { data: { answer: 'Answer', responseId: 'chat-1' } } }).mockResolvedValueOnce({ data: { success: true } });
+  render(<CopilotChat />);
+  fireEvent.click(screen.getByRole('button', { name: 'Open Copilot' }));
+  fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Explain loops' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Thumbs up' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Thank you');
+  expect(api.post).toHaveBeenLastCalledWith('/copilot/feedback', { responseId: 'chat-1', rating: 'up' });
+});
+
+it('offers feedback after a recorded lesson stream completes', async () => {
+  streamCopilot.mockImplementationOnce(async (_body, { onToken }) => { onToken('Lesson answer'); return { responseId: 'stream-1' }; });
+  api.post.mockResolvedValueOnce({ data: { success: true } });
+  render(<CopilotChat lessonId={42} inline />);
+  fireEvent.click(screen.getByRole('button', { name: 'Ask about this lesson' }));
+  fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Explain this' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Thumbs up' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Thank you');
+  expect(api.post).toHaveBeenLastCalledWith('/copilot/feedback', { responseId: 'stream-1', rating: 'up' });
+});

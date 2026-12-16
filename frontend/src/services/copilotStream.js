@@ -14,7 +14,7 @@ export async function streamCopilot(body, { signal, onToken }) {
   if (!response.headers.get('content-type')?.includes('text/event-stream') || !response.body?.getReader) throw new Error('Copilot streaming is unavailable.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = '', done = false, answer = '';
+  let buffer = '', done = false, answer = '', responseId = null;
   function processEvent(block) {
     let event = 'message';
     const lines = [];
@@ -26,7 +26,7 @@ export async function streamCopilot(body, { signal, onToken }) {
     const data = JSON.parse(lines.join('\n'));
     if (event === 'error') throw new Error(data.message || 'Copilot request failed.');
     if (event === 'token' && typeof data.token === 'string') { answer += data.token; onToken(data.token); }
-    if (event === 'done') done = true;
+    if (event === 'done') { done = true; responseId = typeof data.responseId === 'string' && data.responseId.trim() ? data.responseId : null; }
   }
   try {
     while (true) {
@@ -42,6 +42,7 @@ export async function streamCopilot(body, { signal, onToken }) {
     }
     if (buffer.trim()) processEvent(buffer);
     if (!done || !answer.trim()) throw new Error('Copilot response was incomplete. Please retry.');
+    return { responseId };
   } finally {
     reader.releaseLock();
   }

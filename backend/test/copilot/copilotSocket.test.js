@@ -162,6 +162,23 @@ test("a sessionId is generated when the client does not send one", async () => {
     assert.equal((await done).at(-1).sessionId, ack.sessionId);
 });
 
+test("lesson socket includes the current playback position in model context", async () => {
+    const socket = await connected(client(2));
+    const done = collect(socket);
+    const ack = await ask(socket, { question: "Explain this part", contextType: "lesson", lessonId: 10, videoTimestamp: 43.9, sessionId: "lesson-position" });
+    assert.equal(ack.ok, true);
+    assert.equal((await done).at(-1).isComplete, true);
+    const messages = h.fake.requests.at(-1).body.messages;
+    assert.ok(messages.some((message) => message.content.includes("Playback position when asked: 43 seconds")));
+});
+
+test("lesson socket rejects an invalid playback position", async () => {
+    const socket = await connected(client(2));
+    const ack = await ask(socket, { question: "Explain", contextType: "lesson", lessonId: 10, videoTimestamp: -1 });
+    assert.equal(ack.ok, false);
+    assert.equal(ack.code, "VALIDATION_ERROR");
+});
+
 // ---------------------------------------------------------------- reconnection replay
 test("reconnection replays missed tokens, then continues live, without duplicates", async () => {
     h.fake.tokens = ["A", "B", "C", "D", "E", "F"];

@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import api from '../../api/axios';
 import { streamCopilot } from '../../services/copilotStream';
+import CopilotFeedback from './CopilotFeedback';
 
 export default function CopilotChat({ lessonId = null, inline = false, getVideoPosition }) {
   const inputId = useId();
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+  const [responseId, setResponseId] = useState(null);
+  const requestRef = useRef(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const controller = useRef(null);
@@ -15,10 +18,10 @@ export default function CopilotChat({ lessonId = null, inline = false, getVideoP
   async function submit(event) {
     event.preventDefault();
     const text = question.trim();
-    if (!text || loading) return;
-    setLoading(true);
+    if (!text || requestRef.current) return;
+    requestRef.current = true; setLoading(true);
     setError('');
-    setAnswer('');
+    setAnswer(''); setResponseId(null);
     try {
       const body = { question: text, contextType: lessonId == null ? 'general' : 'lesson' };
       if (lessonId != null) body.lessonId = lessonId;
@@ -27,17 +30,20 @@ export default function CopilotChat({ lessonId = null, inline = false, getVideoP
       if (inline) {
         const current = new AbortController();
         controller.current = current;
-        await streamCopilot(body, { signal: current.signal, onToken: (token) => setAnswer((previous) => previous + token) });
+        const result = await streamCopilot(body, { signal: current.signal, onToken: (token) => setAnswer((previous) => previous + token) });
+        setResponseId(result?.responseId ?? null);
       } else {
         const response = await api.post('/copilot/chat', { ...body, stream: false }, { headers: { Accept: 'application/json' } });
         const result = response.data?.data?.answer;
         if (typeof result !== 'string' || !result.trim()) throw new Error('Copilot returned an empty response.');
         setAnswer(result);
+        const id = response.data?.data?.responseId;
+        setResponseId(typeof id === 'string' && id.trim() ? id : null);
       }
     } catch (caught) {
       if (caught.name !== 'AbortError') setError(caught.response?.data?.message || caught.message || 'Copilot is unavailable. Please try again.');
     } finally {
-      setLoading(false);
+      requestRef.current = false; setLoading(false);
     }
   }
 
@@ -52,6 +58,7 @@ export default function CopilotChat({ lessonId = null, inline = false, getVideoP
       </form>
       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
       {answer && <div className="mt-3 whitespace-pre-wrap" aria-live="polite"><strong>Copilot: </strong>{answer}</div>}
+      {answer && responseId && !loading && <CopilotFeedback key={responseId} responseId={responseId} />}
     </section>}
     <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="rounded-full bg-violet-700 px-4 py-3 text-white shadow-lg">{open ? 'Close Copilot' : inline ? 'Ask about this lesson' : 'Open Copilot'}</button>
   </div>;

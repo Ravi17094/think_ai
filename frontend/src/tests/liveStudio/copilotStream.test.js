@@ -25,3 +25,8 @@ it('reports a stream that ends before completion', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(['event: token\ndata: {"token":"partial"}\n\n'])));
   await expect(streamCopilot({}, { onToken: () => {} })).rejects.toThrow('Copilot response was incomplete. Please retry.');
 });
+
+it('returns the recorded response ID only after a complete stream', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse(['event: token\ndata: {"token":"Answer"}\n\nevent: done\ndata: {"responseId":"recorded-1"}\n\n'])));
+  expect(await streamCopilot({}, { onToken: () => {} })).toEqual({ responseId: 'recorded-1' });
+});

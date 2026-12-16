@@ -17,6 +17,8 @@ export function CopilotDraftModal() {
   const [topic, setTopic] = useState('');
   const [kind, setKind] = useState<DraftType>('mcq');
   const [draft, setDraft] = useState('');
+  const [baselineDraft, setBaselineDraft] = useState('');
+  const [confirmRegeneration, setConfirmRegeneration] = useState(false);
   const [isDemoDraft, setIsDemoDraft] = useState(false);
   const [sourceUnknown, setSourceUnknown] = useState(false);
   const [draftSource, setDraftSource] = useState<{ topic: string; contentType: DraftType } | null>(null);
@@ -26,6 +28,7 @@ export function CopilotDraftModal() {
   const [notice, setNotice] = useState('');
   const [savedDrafts, setSavedDrafts] = useState<SavedDraft[]>([]);
   const [saving, setSaving] = useState(false);
+  const [pendingDraft, setPendingDraft] = useState<SavedDraft | null>(null);
   const operationRef = useRef(false);
   const loadDrafts = async () => {
     try { setSavedDrafts(await apiData<SavedDraft[]>('/copilot/drafts')); }
@@ -41,10 +44,14 @@ export function CopilotDraftModal() {
     setSaving(true); setError(''); setNotice('');
     try {
       await apiData<SavedDraft>('/copilot/drafts', { method: 'POST', body: { topic: topic.trim(), contentType: kind, content: draft } });
-      setNotice('Saved as a private AI draft. It has not been published.');
+      setBaselineDraft(draft); setNotice('Saved as a private AI draft. It has not been published.');
       await loadDrafts();
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to save draft.'); }
     finally { operationRef.current = false; setSaving(false); }
+  };
+  const openSavedDraft = (item: SavedDraft) => {
+    setTopic(item.topic); setKind(item.contentType); setDraft(item.content); setBaselineDraft(item.content); setConfirmRegeneration(false); setIsDemoDraft(false); setSourceUnknown(true);
+    setDraftSource({ topic: item.topic, contentType: item.contentType }); setResponseId(null); setError(''); setPendingDraft(null); setNotice('Loaded private AI draft.');
   };
   const generate = async () => {
     if (operationRef.current) return;
@@ -55,7 +62,8 @@ export function CopilotDraftModal() {
     try {
       const result = await apiData<DraftResponse>('/copilot/generate', { method: 'POST', body: { topic: requestedTopic, contentType: requestedKind } });
       if (!result.aiDrafted || (result.draft == null && !result.raw?.trim())) throw new Error('The server returned an empty draft.');
-      setDraft(result.draft == null ? result.raw! : formatCopilotDraft(result.draft, requestedKind));
+      const generated = result.draft == null ? result.raw! : formatCopilotDraft(result.draft, requestedKind);
+      setDraft(generated); setBaselineDraft(generated); setPendingDraft(null);
       setIsDemoDraft(result.metadata?.model === 'thinkz-mock-llm-v1');
       setSourceUnknown(typeof result.metadata?.model !== 'string' || !result.metadata.model.trim());
       setDraftSource({ topic: requestedTopic, contentType: requestedKind });
@@ -77,7 +85,8 @@ export function CopilotDraftModal() {
         <TextInput value={topic} onChangeText={value => { setTopic(value); setNotice(''); }} editable={!loading && !saving} maxLength={300} accessibilityLabel="Topic" style={styles.input} />
         <Text style={styles.text}>Content type</Text>
         <View style={styles.row}>{(['mcq', 'prompt', 'outline'] as const).map((item) => <Pressable key={item} accessibilityRole="button" accessibilityState={{ selected: kind === item }} disabled={loading || saving} onPress={() => { setKind(item); setNotice(''); }} style={[styles.button, kind === item && styles.selected]}><Text style={[styles.text, kind === item && styles.selectedText]}>{item.toUpperCase()}</Text></Pressable>)}</View>
-        <Pressable onPress={() => void generate()} disabled={loading || saving} style={styles.button} accessibilityRole="button"><Text style={styles.text}>{draft ? 'Regenerate draft' : 'Generate draft'}</Text></Pressable>
+        <Pressable onPress={() => { if (draft !== baselineDraft) setConfirmRegeneration(true); else void generate(); }} disabled={loading || saving} style={styles.button} accessibilityRole="button"><Text style={styles.text}>{draft ? 'Regenerate draft' : 'Generate draft'}</Text></Pressable>
+        {confirmRegeneration ? <View><Text accessibilityRole="alert" style={styles.error}>Regenerating will replace your edits. Continue?</Text><Pressable accessibilityRole="button" disabled={loading || saving} onPress={() => { setConfirmRegeneration(false); void generate(); }} style={styles.button}><Text style={styles.text}>Replace edits and regenerate</Text></Pressable><Pressable accessibilityRole="button" onPress={() => setConfirmRegeneration(false)} style={styles.button}><Text style={styles.text}>Keep edits</Text></Pressable></View> : null}
         {loading ? <ActivityIndicator accessibilityLabel="Generating draft" /> : null}
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
         {draft && isDemoDraft ? <Text accessibilityRole="alert" style={styles.error}>Demo response: this draft uses a mock AI model and may contain placeholder content.</Text> : null}
@@ -86,7 +95,8 @@ export function CopilotDraftModal() {
         {draft && responseId ? <CopilotFeedback responseId={responseId} onSubmit={async feedback => { await apiRequest('/copilot/feedback', { method: 'POST', body: feedback }); }} /> : null}
         {notice ? <Text accessibilityLiveRegion="polite" style={styles.text}>{notice}</Text> : null}
         {savedDrafts.length ? <Text style={styles.text}>Your saved private drafts</Text> : null}
-        {savedDrafts.map((item) => <Pressable key={item.id} accessibilityRole="button" disabled={loading || saving} style={styles.button} onPress={() => { setTopic(item.topic); setKind(item.contentType); setDraft(item.content); setIsDemoDraft(false); setSourceUnknown(true); setDraftSource({ topic: item.topic, contentType: item.contentType }); setResponseId(null); setNotice('Loaded private AI draft.'); }}><Text style={styles.text}>{item.topic} ({item.contentType})</Text></Pressable>)}
+        {savedDrafts.map((item) => <Pressable key={item.id} accessibilityRole="button" disabled={loading || saving} style={styles.button} onPress={() => { if (draft && (draft !== item.content || topic.trim() !== item.topic || kind !== item.contentType)) setPendingDraft(item); else openSavedDraft(item); }}><Text style={styles.text}>{item.topic} ({item.contentType})</Text></Pressable>)}
+        {pendingDraft ? <View><Text accessibilityRole="alert" style={styles.error}>Open saved draft and replace the current text?</Text><Pressable accessibilityRole="button" disabled={loading || saving} onPress={() => openSavedDraft(pendingDraft)} style={styles.button}><Text style={styles.text}>Open saved draft</Text></Pressable><Pressable accessibilityRole="button" onPress={() => setPendingDraft(null)} style={styles.button}><Text style={styles.text}>Keep current text</Text></Pressable></View> : null}
         <Pressable onPress={() => setVisible(false)} accessibilityRole="button" style={styles.button}><Text style={styles.text}>Close</Text></Pressable>
       </ScrollView>
       </SafeAreaView>

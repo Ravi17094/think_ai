@@ -1,18 +1,21 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import api from '../../api/axios';
+import CopilotFeedback from './CopilotFeedback';
 
 export default function CopilotHint({ code, language, errorOutput = '', questionContext = '', sessionId }) {
   const [hint, setHint] = useState('');
+  const [responseId, setResponseId] = useState(null);
+  const requestRef = useRef(false);
   const [error, setError] = useState('');
   const [remaining, setRemaining] = useState(null);
   const [loading, setLoading] = useState(false);
 
   async function requestHint() {
-    if (loading || !code.trim()) return;
+    if (requestRef.current || !code.trim()) return;
     if (code.length > 20000) { setError('Code must be 20,000 characters or less to request a hint.'); return; }
-    setLoading(true);
+    requestRef.current = true; setLoading(true);
     setError('');
-    setHint('');
+    setHint(''); setResponseId(null);
     try {
       const body = { codeSnippet: code, language, errorOutput: String(errorOutput).slice(0, 5000), questionContext: String(questionContext).slice(0, 4000) };
       if (sessionId) body.sessionId = sessionId;
@@ -20,11 +23,12 @@ export default function CopilotHint({ code, language, errorOutput = '', question
       const data = response.data?.data;
       if (typeof data?.hint !== 'string' || !data.hint.trim()) throw new Error('Copilot returned an empty hint.');
       setHint(data.hint);
+      setResponseId(typeof data.responseId === 'string' && data.responseId.trim() ? data.responseId : null);
       setRemaining(Number.isInteger(data.hintsRemaining) ? data.hintsRemaining : null);
     } catch (caught) {
       setError(caught.response?.data?.message || caught.message || 'Could not load a hint. Please try again.');
     } finally {
-      setLoading(false);
+      requestRef.current = false; setLoading(false);
     }
   }
 
@@ -33,5 +37,6 @@ export default function CopilotHint({ code, language, errorOutput = '', question
     {remaining !== null && <p className="text-sm">Hints remaining: {remaining}</p>}
     {error && <p role="alert">{error}</p>}
     {hint && <p aria-live="polite" className="whitespace-pre-wrap"><strong>AI-generated hint: </strong>{hint}</p>}
+    {hint && responseId && <CopilotFeedback key={responseId} responseId={responseId} disabled={loading} />}
   </section>;
 }

@@ -92,6 +92,7 @@ test('explains that the existing edited draft remains after regeneration fails',
   await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft')).toBeTruthy());
   fireEvent.changeText(screen.getByLabelText('Edit AI-generated draft'), 'My edited draft');
   fireEvent.press(screen.getByText('Regenerate draft'));
+  fireEvent.press(screen.getByText('Replace edits and regenerate'));
   await waitFor(() => expect(screen.getByText('Server is starting. The previous draft is still shown; no new draft was generated.')).toBeTruthy());
   expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('My edited draft');
 });
@@ -210,4 +211,38 @@ test('clears the saved confirmation when the draft is edited again', async () =>
   await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft').props.editable).toBe(true));
   fireEvent.changeText(screen.getByLabelText('Edit AI-generated draft'), 'Unsaved edit');
   expect(screen.queryByText('Saved as a private AI draft. It has not been published.')).toBeNull();
+});
+
+test('asks before replacing edited text with a saved draft', async () => {
+  api.mockResolvedValueOnce([{ id: 1, topic: 'Saved topic', contentType: 'mcq', content: 'Saved text' }]).mockResolvedValueOnce({ aiDrafted: true, draft: 'Generated text' });
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  fireEvent.press(screen.getByText('Generate draft'));
+  await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft')).toBeTruthy());
+  fireEvent.changeText(screen.getByLabelText('Edit AI-generated draft'), 'My current edit');
+  fireEvent.press(screen.getByText('Saved topic (mcq)'));
+  expect(screen.getByText('Open saved draft and replace the current text?')).toBeTruthy();
+  fireEvent.press(screen.getByText('Keep current text'));
+  expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('My current edit');
+  fireEvent.press(screen.getByText('Saved topic (mcq)'));
+  fireEvent.press(screen.getByText('Open saved draft'));
+  expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('Saved text');
+});
+
+test('keeps edits until regeneration is explicitly confirmed', async () => {
+  api.mockResolvedValueOnce([]).mockResolvedValueOnce({ aiDrafted: true, draft: 'Original' }).mockResolvedValueOnce({ aiDrafted: true, draft: 'Replacement' });
+  render(<CopilotDraftModal />);
+  fireEvent.press(screen.getByText('Generate content with Copilot'));
+  fireEvent.changeText(screen.getByLabelText('Topic'), 'Binary search trees');
+  fireEvent.press(screen.getByText('Generate draft'));
+  await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft')).toBeTruthy());
+  fireEvent.changeText(screen.getByLabelText('Edit AI-generated draft'), 'My changes');
+  fireEvent.press(screen.getByText('Regenerate draft'));
+  fireEvent.press(screen.getByText('Keep edits'));
+  expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('My changes');
+  expect(api).toHaveBeenCalledTimes(2);
+  fireEvent.press(screen.getByText('Regenerate draft'));
+  fireEvent.press(screen.getByText('Replace edits and regenerate'));
+  await waitFor(() => expect(screen.getByLabelText('Edit AI-generated draft').props.value).toBe('Replacement'));
 });

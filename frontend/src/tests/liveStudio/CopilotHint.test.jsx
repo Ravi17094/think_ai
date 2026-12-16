@@ -22,3 +22,24 @@ it('displays backend errors and does not invent a hint', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Hint limit reached.');
   expect(screen.queryByText('AI-generated hint:')).not.toBeInTheDocument();
 });
+
+it('allows feedback for a recorded hint', async () => {
+  api.post.mockResolvedValueOnce({ data: { data: { hint: 'Check the loop.', responseId: 'hint-1' } } }).mockResolvedValueOnce({ data: { success: true } });
+  render(<CopilotHint code="print(1)" language="python" />);
+  expect(screen.queryByRole('button', { name: 'Thumbs up' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Get AI hint' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Thumbs up' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Thank you');
+  expect(api.post).toHaveBeenLastCalledWith('/copilot/feedback', { responseId: 'hint-1', rating: 'up' });
+});
+
+it('does not send overlapping hint requests', async () => {
+  let finish;
+  api.post.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<CopilotHint code="print(1)" language="python" />);
+  const button = screen.getByRole('button', { name: 'Get AI hint' });
+  fireEvent.click(button); fireEvent.click(button);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  finish({ data: { data: { hint: 'Check the loop.' } } });
+  expect(await screen.findByText('Check the loop.')).toBeInTheDocument();
+});
