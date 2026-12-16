@@ -1,5 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+// The startup unit test injects its own database; prevent eager Prisma
+// connection side effects when merged routes import the default database.
+const databasePath = require.resolve('../../config/database');
+require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: {} };
 const { createManagedStartup } = require('../../services/copilot/managedStartup');
 const defaults = { rateLimits: { free: 2, premium: 3 }, dailyTokenBudget: 1000, enabledContentTypes: ['chat', 'hint'], model: 'model-a', cacheTtlSeconds: 3600 };
 const env = () => ({ COPILOT_MANAGED_ENABLED: 'true', COPILOT_MANAGED_DEFAULTS: JSON.stringify(defaults), COPILOT_MANAGED_BOUNDS: JSON.stringify({ 'model-a': { chat: 100, hint: 200 } }) });
