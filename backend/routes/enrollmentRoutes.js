@@ -2,6 +2,11 @@ const express = require("express");
 
 const router = express.Router();
 const { authenticateToken, authorizeRoles } = require("../middleware/lmsLegacyAccess");
+const {
+    validateEnrollmentCreate,
+    validateEnrollmentUpdate,
+    validateEnrollmentId
+} = require("../validations/enrollmentValidation");
 
 const {
     getEnrollments,
@@ -10,11 +15,8 @@ const {
     updateEnrollment,
     deleteEnrollment
 } = require("../controllers/enrollmentController");
-const {
-    validateEnrollmentCreate,
-    validateEnrollmentUpdate,
-    validateEnrollmentId
-} = require("../validations/enrollmentValidation");
+const { createSession, getSessionById, updateSession, deleteSession } = require("../controllers/sessionController");
+
 /**
  * @swagger
  * tags:
@@ -30,9 +32,11 @@ const {
  *     tags: [Enrollments]
  *     responses:
  *       200:
- *         description: List of enrollments
+ *         description: List of enrollments (staff see all; learners see only their own)
+ *       401:
+ *         description: Authentication required
  */
-router.get("/", getEnrollments);
+router.get("/", authenticateToken, getEnrollments);
 
 /**
  * @swagger
@@ -53,7 +57,6 @@ router.get("/", getEnrollments);
  *       404:
  *         description: Enrollment not found
  */
-router.get("/:id", getEnrollmentById);
 
 /**
  * @swagger
@@ -162,6 +165,7 @@ router.patch(
  */
 router.get(
     "/:id",
+    authenticateToken,
     validateEnrollmentId,
     getEnrollmentById
 );
@@ -205,7 +209,6 @@ router.get(
  *       404:
  *         description: Enrollment not found
  */
-router.put("/:id", updateEnrollment);
 router.put(
     "/:id",
     authenticateToken,
@@ -243,5 +246,10 @@ router.delete(
     deleteEnrollment
 );
 
+// Legacy session aliases: Admin only (PR #95; guarded by lms/tests/legacy-admin-security.test.js).
+router.post("/sessions", authenticateToken, authorizeRoles("Admin"), createSession);
+router.get("/sessions/:id", authenticateToken, authorizeRoles("Admin"), getSessionById);
+router.put("/sessions/:id", authenticateToken, authorizeRoles("Admin"), updateSession);
+router.delete("/sessions/:id", authenticateToken, authorizeRoles("Admin"), deleteSession);
 
 module.exports = router;

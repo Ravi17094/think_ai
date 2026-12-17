@@ -1,7 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import InputField from '../common/InputField';
 import Button from '../common/Button';
+
+/* eslint-disable react-hooks/set-state-in-effect */
 
 const EMPTY_USER = { name: '', email: '', role: 'Learner' };
 
@@ -48,6 +50,17 @@ export default function UserModal({ isOpen, onClose, user, onSave }) {
           onChange={handleChange}
           placeholder="jane@domain.com"
           required
+        />
+
+        <InputField
+          label="Password"
+          id="password"
+          name="password"
+          type="password"
+          value={formData.password || ''} // Added fallback in case an edited user object doesn't contain a password
+          onChange={handleChange}
+          placeholder="••••••••"
+          required={!user} // Only make password required if creating a NEW user
         />
 
         <div>

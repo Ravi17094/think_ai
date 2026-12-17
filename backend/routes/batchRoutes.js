@@ -15,7 +15,8 @@ const {
 const {
     validateBatchCreate,
     validateBatchUpdate,
-    validateBatchId
+    validateBatchId,
+    validateBatchEnrollmentId
 } = require("../validations/batchValidation");
 
 /**
@@ -56,7 +57,7 @@ router.get("/", getBatches);
  *       404:
  *         description: Batch not found
  */
-router.get("/:id", getBatchById);
+router.get("/:id", validateBatchId, getBatchById);
 router.post(
     "/auto-allocate",
     authenticateToken,
@@ -256,6 +257,13 @@ router.delete(
  *       200:
  *         description: List of enrollments
  */
-router.get("/:batchId/enrollments", getBatchEnrollments);
+// Student names/emails: staff only.
+router.get(
+    "/:batchId/enrollments",
+    authenticateToken,
+    authorizeRoles('Admin', 'Instructor', 'TA'),
+    validateBatchEnrollmentId,
+    getBatchEnrollments
+);
 
 module.exports = router;

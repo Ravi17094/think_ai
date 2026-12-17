@@ -149,15 +149,13 @@ export function useCoursePlayer(courseId: number, requestedLessonId?: number) {
         void saveOnLeave.current(position.current).catch(() => undefined);
     };
   }, [lesson?.id, resource.data?.enrollmentId, session.userId]);
-  /** Record progress from the `expo-video` player without depending on the legacy expo-av status object. */
-  function playback(positionSeconds: number, didJustFinish = false, isPlaying = false) {
-    position.current = positionSeconds;
+  const playback = useCallback((currentTimeSeconds: number, didJustFinish = false, isPlaying = true) => {
+    if (!Number.isFinite(currentTimeSeconds) || currentTimeSeconds < 0) return;
+    position.current = currentTimeSeconds;
     if (
       didJustFinish ||
       Math.abs(position.current - lastSaved.current) >= 15 ||
-      (!isPlaying &&
-        position.current > 0 &&
-        position.current !== lastSaved.current)
+      (!isPlaying && position.current > 0 && position.current !== lastSaved.current)
     ) {
       lastSaved.current = position.current;
       void saveProgress(
@@ -172,7 +170,7 @@ export function useCoursePlayer(courseId: number, requestedLessonId?: number) {
           setMessage("Unable to save progress. Free device storage and retry."),
         );
     }
-  }
+  }, [lesson?.id, lesson?.durationSeconds, resource.data?.enrollmentId, saveProgress, online, sync]);
   async function downloadCurrent() {
     if (!lesson) return;
     setDownload(0);

@@ -1,108 +1,193 @@
-import React, { Suspense } from "react";
+import { useEffect } from "react";
+import { useDispatch, useSelector } from "react-redux";
 import { Routes, Route, Navigate, Link } from "react-router-dom";
+
+import { ThemeProvider } from "./components/ThemeContext";
 
 import LoginPage from "./pages/auth/LoginPage";
 import RegisterPage from "./pages/auth/RegisterPage";
+import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage";
+import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
 import LandingPage from "./pages/public/Landingpage";
 
+import LearnerRoutes from "./routes/LearnerRoutes";
 import ProtectedRoute from "./routes/ProtectedRoute";
-// Load role workspaces only after a user opens them. This keeps a fault in one
-// role-specific page from preventing every other user from reaching login.
-const AdminRoutes = React.lazy(() => import("./routes/AdminRoutes"));
-const InstructorRoutes = React.lazy(() => import("./routes/InstructorRoutes"));
-const LearnerRoutes = React.lazy(() => import("./routes/LearnerRoutes"));
-const TADashboard = React.lazy(() => import("./pages/ta/TADashboard"));
+import AdminRoutes from "./routes/AdminRoutes";
+import InstructorRoutes from "./routes/InstructorRoutes";
+import ForumModuleRoutes from "./routes/ForumModuleRoutes";
+
+import { fetchCurrentUser } from "./features/auth/authSlice";
+import useSessionTimeout from "./hooks/useSessionTimeout";
+
+import LiveClassStudio from "./pages/liveStudio/LiveClassStudio";
+import TADashboard from "./pages/ta/TADashboard";
 
 function RolePlaceholder({ label }) {
   return (
-    <div className="h-screen w-full flex items-center justify-center bg-[#0B0F19] text-white">
-      <p className="text-lg">{label} dashboard — coming soon.</p>
+    <div className="min-h-screen bg-[#0B0F19] text-white flex items-center justify-center">
+      <h1 className="text-2xl">
+        {label} dashboard — coming soon.
+      </h1>
     </div>
   );
 }
 
-function UnauthorizedPage() {
-  return (
-    <main className="min-h-screen bg-[#0B0F19] px-6 text-white flex items-center justify-center">
-      <section className="w-full max-w-md rounded-2xl border border-red-500/30 bg-slate-900 p-8 text-center shadow-xl">
-        <h1 className="text-2xl font-bold">Access not available</h1>
-        <p className="mt-3 text-slate-300">
-          Your account does not have access to this page. Sign in with an account that has the required role.
-        </p>
-        <Link className="mt-6 inline-flex rounded-lg bg-violet-600 px-5 py-3 font-semibold hover:bg-violet-500" to="/login">
-          Return to sign in
-        </Link>
-      </section>
-    </main>
-  );
-}
-
 function App() {
+  const dispatch = useDispatch();
+  const token = useSelector((state) => state.auth.token);
+
+  // Automatically check token expiry state
+  useSessionTimeout();
+
+  // Fetch current user when a token exists
+  useEffect(() => {
+    if (token) {
+      dispatch(fetchCurrentUser());
+    }
+  }, [dispatch, token]);
+
   return (
-    <Routes>
-      {/* Public Routes */}
-      <Route path="/" element={<LandingPage />} />
-      <Route path="/home" element={<Navigate to="/" replace />} />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
-      <Route
-        path="/org-login"
-        element={<RolePlaceholder label="Organization login" />}
-      />
+    <ThemeProvider>
+      <Routes>
+        {/* =========================
+            PUBLIC ROUTES
+        ========================= */}
 
-      {/* Admin Routes */}
-      <Route
-        path="/admin/*"
-        element={
-          <ProtectedRoute allowedRoles={["Admin"]}>
-            <Suspense fallback={<RolePlaceholder label="Loading Admin workspace" />}>
+        <Route
+          path="/"
+          element={<LandingPage />}
+        />
+
+        <Route
+          path="/home"
+          element={<LandingPage />}
+        />
+
+        <Route
+          path="/login"
+          element={<LoginPage />}
+        />
+
+        <Route
+          path="/register"
+          element={<RegisterPage />}
+        />
+
+        <Route
+          path="/forgot-password"
+          element={<ForgotPasswordPage />}
+        />
+
+        <Route
+          path="/reset-password/:token"
+          element={<ResetPasswordPage />}
+        />
+
+        {/* =========================
+            FORUM MODULE
+        ========================= */}
+
+        <Route
+          path="/forum/*"
+          element={<ForumModuleRoutes />}
+        />
+
+        {/* =========================
+            ORGANIZATION LOGIN
+        ========================= */}
+
+        <Route
+          path="/org-login"
+          element={
+            <RolePlaceholder label="Organization Login" />
+          }
+        />
+
+        {/* =========================
+            ADMIN
+        ========================= */}
+
+        <Route
+          path="/admin/*"
+          element={
+            <ProtectedRoute allowedRoles={["Admin"]}>
               <AdminRoutes />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
+            </ProtectedRoute>
+          }
+        />
 
-      {/* Learner */}
-      <Route
-        path="/learner/*"
-        element={
-          <ProtectedRoute allowedRoles={["Learner"]}>
-            <Suspense fallback={<RolePlaceholder label="Loading Learner workspace" />}>
+        {/* =========================
+            LEARNER
+        ========================= */}
+
+        <Route
+          path="/learner/*"
+          element={
+            <ProtectedRoute
+              allowedRoles={["Learner", "Admin"]}
+            >
               <LearnerRoutes />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
+            </ProtectedRoute>
+          }
+        />
 
-      {/* Instructor */}
-      <Route
-        path="/instructor/*"
-        element={
-          <ProtectedRoute allowedRoles={["Instructor"]}>
-            <Suspense fallback={<RolePlaceholder label="Loading Instructor workspace" />}>
+        {/* =========================
+            INSTRUCTOR
+        ========================= */}
+
+        <Route
+          path="/instructor/*"
+          element={
+            <ProtectedRoute
+              allowedRoles={["Instructor", "Admin"]}
+            >
               <InstructorRoutes />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
+            </ProtectedRoute>
+          }
+        />
 
-      {/* TA */}
-      <Route
-        path="/ta/*"
-        element={
-          <ProtectedRoute allowedRoles={["TA"]}>
-            <Suspense fallback={<RolePlaceholder label="Loading TA workspace" />}>
+        {/* =========================
+            TA
+        ========================= */}
+
+        <Route
+          path="/ta/*"
+          element={
+            <ProtectedRoute
+              allowedRoles={["TA", "Admin"]}
+            >
               <TADashboard />
-            </Suspense>
-          </ProtectedRoute>
-        }
-      />
+            </ProtectedRoute>
+          }
+        />
 
-      <Route path="/unauthorized" element={<UnauthorizedPage />} />
+        {/* =========================
+            LIVE CLASS STUDIO
+        ========================= */}
 
-      {/* Fallback */}
-      <Route path="*" element={<Navigate to="/login" replace />} />
-    </Routes>
+        <Route
+          path="/live-studio/:sessionId?"
+          element={
+            <ProtectedRoute
+              allowedRoles={["Instructor", "Admin", "Learner"]}
+            >
+              <LiveClassStudio />
+            </ProtectedRoute>
+          }
+        />
+
+        <Route path="/unauthorized" element={<main><h1>Access not available</h1><p>Your account does not have access to this page.</p><Link to="/login">Return to sign in</Link></main>} />
+
+        {/* =========================
+            404
+        ========================= */}
+
+        <Route
+          path="*"
+          element={<Navigate to="/login" replace />}
+        />
+      </Routes>
+    </ThemeProvider>
   );
 }
 

@@ -1,3 +1,5 @@
+import { RecommendedNext } from "./RecommendedNext";
+import { StudyPlan } from "./StudyPlan";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
@@ -26,6 +28,7 @@ export function LmsHomeScreen({ navigation }: ScreenProps<"LmsHome">) {
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryList}>{categories.map((item,i) => <Pressable key={item} onPress={() => setCategory(i)} style={[s.category, category===i && s.categoryActive]}><Text style={[s.categoryText, category===i && s.categoryTextActive]}>{item}</Text></Pressable>)}</ScrollView>
     <View style={s.sectionRow}><View><Text style={s.sectionTitle}>Featured courses</Text><Text style={s.subtle}>Hand-picked by the Thinkz AI team</Text></View><Pressable onPress={() => navigation.navigate("MyCourses")}><Text style={s.link}>See all</Text></Pressable></View>
     <LoadState {...resource} retry={resource.refresh} />
+    {session.token ? <><RecommendedNext token={session.token} onSelect={(courseId, lessonId) => navigation.navigate("CoursePlayer", { courseId, lessonId })} /><StudyPlan token={session.token} userId={session.userId} active={focused} onSelect={(courseId, lessonId) => navigation.navigate("CoursePlayer", { courseId, lessonId })} /></> : null}
     {rows.length === 0 ? <View style={s.empty}><Text style={s.emptyTitle}>Your learning starts here</Text><Text style={s.subtle}>You have no active enrollments yet.</Text></View> : null}
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.courseList}>{rows.map((row,index) => <Pressable key={row.id} onPress={() => navigation.navigate("CoursePlayer", { courseId: row.batch.course.id })} style={s.courseCard}><View style={[s.artwork,{backgroundColor:index%2?"#26204A":"#24344D"}]}><Text style={s.artIcon}>{index%2?"⌘":"◈"}</Text><Text style={s.tag}>{index%2?"Mobile Development":"Web Development"}</Text></View><View style={s.courseInfo}><Text numberOfLines={2} style={s.courseTitle}>{row.batch.course.title}</Text><Text numberOfLines={1} style={s.subtle}>{row.batch.course.description || "Thinkz AI learning path"}</Text><View style={s.courseFooter}><Text style={s.rating}>★ 4.9</Text><Text style={s.subtle}>{row.summary.percentage.toFixed(0)}% complete</Text></View></View></Pressable>)}</ScrollView>
     <View style={s.bottomNav}>{nav.map(([icon,label]) => <Pressable key={label} onPress={() => go(label)} style={s.navItem}><Text style={[s.navIcon,label==="Home"&&s.active]}>{icon}</Text><Text style={[s.navLabel,label==="Home"&&s.active]}>{label}</Text></Pressable>)}</View>

@@ -1,27 +1,78 @@
-// Checkout & Payment API (mock-first, staging-verified).
+// Checkout & Payment API.
 //
-// ASSUMPTIONS — replace once Pod B's contract is available:
-// - POST /api/checkout/create-order  { courseId, amount, currency }  -> { orderId, ... }
-// - POST /api/checkout/verify        { orderId, paymentId, signature } -> { success, enrollmentId }
-// Flip USE_MOCK to false once real endpoints + payload shapes are confirmed.
+// Real mode talks to the backend payments module (/api/payments):
+//   - POST /api/payments/validate-discount
+//   - POST /api/payments/confirm  { orderId, userId, courseId, amount, currency,
+//                                   email, costCenter, discountCode, instrument }
+//     -> 200 { success, data } | 402 { success:false, message, data }
+// The backend has no separate "create order" step, so createOrder() mints the
+// order id client-side (as the mobile app does) and confirm() settles it.
+// Payment provider secrets live only on the backend.
 //
-// The mock layer implements the full Day 13 payment scenario matrix using
-// standard Stripe test-card numbers, so the Checkout UI can be validated for
-// success, declined-card, network-error and timeout flows without a gateway.
+// The mock layer (Vitest, or VITE_USE_MOCK_PAYMENTS=true) implements the full
+// Day 13 scenario matrix with Stripe test-card numbers, so the Checkout UI can
+// be exercised for success, declined-card, network-error and timeout flows.
 
-const BASE = "/api/checkout";
-const USE_MOCK = true;
+import { API_BASE_URL, getAuthToken } from "../services/apiClient";
+
+const USE_MOCK =
+  import.meta.env.VITE_USE_MOCK_PAYMENTS === "true" || import.meta.env.MODE === "test";
 
 /**
- * Discount-code validation is a client customization that speaks to the Forum
- * module's payments endpoint (POST /api/v1/payments/validate-discount) which
- * enforces the cost-center format (XX-0000) and the commission table rules
- * (expiry / maxUses / eligibleDepartments).
+ * Discount-code validation enforces the cost-center format (XX-0000) and the
+ * commission table rules (expiry / maxUses / eligibleDepartments).
  */
-const PAYMENTS_API_BASE_URL =
-  import.meta.env.VITE_FORUM_API_URL ||
-  import.meta.env.VITE_API_BASE_URL ||
-  "/api";
+const PAYMENTS_API_BASE_URL = import.meta.env.VITE_FORUM_API_URL || API_BASE_URL;
+
+// orderId -> order details captured at createOrder(), needed by confirm.
+const pendingOrders = new Map();
+
+/** Reads id/email from the signed-in user's JWT (display/routing only; the
+ *  backend re-validates every request). */
+function currentUserClaims() {
+  try {
+    const token = getAuthToken();
+    const part = token && token.split(".")[1];
+    if (!part) return {};
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json);
+  } catch {
+    return {};
+  }
+}
+
+async function postPayments(path, body) {
+  const token = getAuthToken();
+  let res;
+  try {
+    res = await fetch(`${PAYMENTS_API_BASE_URL}/payments${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (error) {
+    const timedOut = error && (error.name === "TimeoutError" || error.name === "AbortError");
+    const wrapped = new Error(
+      timedOut
+        ? "Payment verification timed out. Please retry."
+        : "Network error — connection lost while verifying payment."
+    );
+    wrapped.code = timedOut ? "TIMEOUT" : "NETWORK_ERROR";
+    throw wrapped;
+  }
+
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+    /* non-JSON body */
+  }
+  return { status: res.status, ok: res.ok, payload };
+}
 
 /**
  * Validates a discount code at checkout against the client commission table.
@@ -31,10 +82,10 @@ const PAYMENTS_API_BASE_URL =
  * @param {{ code: string, costCenter: string, department?: string, amount?: number }} params
  */
 export async function validateDiscount({ code, costCenter, department, amount }) {
-  const token = localStorage.getItem("token");
+  const token = getAuthToken();
   let res;
   try {
-    res = await fetch(`${PAYMENTS_API_BASE_URL}/v1/payments/validate-discount`, {
+    res = await fetch(`${PAYMENTS_API_BASE_URL}/payments/validate-discount`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -135,14 +186,6 @@ export function resolvePaymentInstrument({ method = "card", cardNumber = "", upi
   );
 }
 
-async function parseJsonOrThrow(res, fallbackMessage) {
-  const contentType = res.headers.get("content-type") || "";
-  if (!res.ok || !contentType.includes("application/json")) {
-    throw new Error(fallbackMessage);
-  }
-  return res.json();
-}
-
 /**
  * Simulated payment outcome used by the mock layer. Readings:
  *   - "success"            -> verifyPayment resolves truthy
@@ -189,7 +232,7 @@ export function simulatePaymentOutcome(scenario) {
   }
 }
 
-export async function createOrder({ courseId, amount, currency = "INR" }) {
+export async function createOrder({ courseId, amount, currency = "INR", costCenter, department, discountCode }) {
   if (USE_MOCK) {
     await delay(400);
     return {
@@ -199,16 +242,19 @@ export async function createOrder({ courseId, amount, currency = "INR" }) {
       currency,
     };
   }
-  const token = localStorage.getItem("token");
-  const res = await fetch(`${BASE}/create-order`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ courseId, amount, currency }),
-  });
-  return parseJsonOrThrow(res, "Could not create order.");
+
+  const random = (globalThis.crypto?.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^a-zA-Z0-9]/g, "").slice(0, 16);
+  const order = {
+    orderId: `order_${Date.now()}_${random}`,
+    courseId,
+    amount,
+    currency,
+    costCenter: costCenter || undefined,
+    department: department || undefined,
+    discountCode: discountCode || undefined,
+  };
+  pendingOrders.set(order.orderId, order);
+  return order;
 }
 
 /**
@@ -239,16 +285,54 @@ export async function verifyPayment({ orderId, paymentId, signature, instrument 
     await delay(instrumentInfo.outcome === "success" ? 600 : 350);
     return simulatePaymentOutcome(instrumentInfo);
   }
-  const token = localStorage.getItem("token");
-  const res = await fetch(`${BASE}/verify`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ orderId, paymentId, signature }),
+
+  const order = pendingOrders.get(orderId);
+  if (!order) {
+    return { success: false, reason: "This order has expired. Please start checkout again." };
+  }
+
+  const claims = currentUserClaims();
+  if (!claims.id) {
+    return { success: false, reason: "Please sign in again to complete your payment." };
+  }
+
+  const { status, ok, payload } = await postPayments("/confirm", {
+    orderId,
+    userId: String(claims.id),
+    email: claims.email,
+    courseId: String(order.courseId),
+    amount: order.amount,
+    currency: order.currency,
+    costCenter: order.costCenter,
+    discountCode: order.discountCode,
+    // Backend test-instrument ids match PAYMENT_TEST_INSTRUMENTS[].id.
+    instrument: instrument?.id || instrument?.instrument,
+    paymentId,
+    signature,
   });
-  return parseJsonOrThrow(res, "Payment verification failed.");
+
+  // The backend already retries the gateway with backoff, so a 402 is final.
+  if (ok && payload?.success) {
+    pendingOrders.delete(orderId);
+    return {
+      success: true,
+      enrollmentId: payload.data?.enrollmentId ?? null,
+      confirmationId: payload.data?.confirmationId ?? null,
+      orderId,
+    };
+  }
+
+  if (status >= 500 && status !== 503) {
+    const error = new Error(payload?.message || "Payment service error. Please retry.");
+    error.code = "NETWORK_ERROR";
+    throw error;
+  }
+
+  return {
+    success: false,
+    reason: payload?.message || "Payment could not be verified.",
+    failureCode: payload?.data?.failureCode,
+  };
 }
 
 /**

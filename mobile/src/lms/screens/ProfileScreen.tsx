@@ -81,8 +81,8 @@ export function LearnerProfileScreen({
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
-  return <View style={profileStyles.stat}><Text style={profileStyles.statValue}>{value}</Text><Text style={profileStyles.statLabel}>{label}</Text></View>;
+function Stat({ value, label }: { value: number | null; label: string }) {
+  return <View style={profileStyles.stat}><Text style={profileStyles.statValue}>{value ?? 'Unavailable'}</Text><Text style={profileStyles.statLabel}>{label}</Text></View>;
 }
 
 function DetailRow({ label, value, last = false }: { label: string; value: string; last?: boolean }) {

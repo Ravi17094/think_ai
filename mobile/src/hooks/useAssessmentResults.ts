@@ -1,27 +1,55 @@
+// Adapted from the Desktop task archives to the current authenticated LMS API and data types.
 import { useCallback, useEffect, useState } from "react";
 import { lmsApi } from "@/lms/api";
-import { useLms } from "@/lms/LmsProvider";
 import { useLmsResource } from "@/lms/useLmsResource";
-const terminal = (status: string) => ["GRADED", "FAILED"].includes(status);
+
+/**
+ * Grading can take a while (coding questions run in a remote sandbox). Poll
+ * with exponential backoff instead of a tight fixed interval, and stop after a
+ * bounded number of attempts so a backgrounded results screen cannot keep
+ * hitting the API forever. Learners can always resume with "Check now".
+ */
+export const ASSESSMENT_POLL_INITIAL_MS = 2000;
+export const ASSESSMENT_POLL_MAX_MS = 30000;
+export const ASSESSMENT_POLL_MAX_ATTEMPTS = 12;
+
+const isPending = (status?: string) =>
+  Boolean(status) && !["GRADED", "FAILED"].includes(status as string);
+
 export function useAssessmentResults(attemptId: number) {
-  const { session } = useLms();
-  const [attempts, setAttempts] = useState(0);
-  const fetcher = useCallback(() => lmsApi.result(attemptId), [attemptId, session.token]);
+  const fetcher = useCallback(() => lmsApi.result(attemptId), [attemptId]);
   const resource = useLmsResource(fetcher);
-  useEffect(() => { setAttempts(0); }, [attemptId, session.token]);
-  const polling = !!resource.data && resource.data.attemptId === attemptId &&
-    !terminal(resource.data.status) && !resource.error && attempts < 12;
+  const refresh = resource.refresh;
+  const [poll, setPoll] = useState({ delay: ASSESSMENT_POLL_INITIAL_MS, attempts: 0 });
+
   useEffect(() => {
-    if (!polling || resource.loading) return;
+    setPoll({ delay: ASSESSMENT_POLL_INITIAL_MS, attempts: 0 });
+  }, [attemptId]);
+
+  const pending = isPending(resource.data?.status);
+
+  useEffect(() => {
+    if (!pending || poll.attempts >= ASSESSMENT_POLL_MAX_ATTEMPTS) return;
     const timer = setTimeout(() => {
-      setAttempts(value => value + 1);
-      void resource.refresh();
-    }, Math.min(2000 * 2 ** attempts, 30000));
+      void refresh().finally(() =>
+        setPoll((current) => ({
+          delay: Math.min(Math.round(current.delay * 1.5), ASSESSMENT_POLL_MAX_MS),
+          attempts: current.attempts + 1,
+        })),
+      );
+    }, poll.delay);
     return () => clearTimeout(timer);
-  }, [polling, resource.loading, resource.refresh, attempts, attemptId, session.token]);
+  }, [pending, poll, refresh]);
+
   const checkNow = useCallback(async () => {
-    setAttempts(0);
-    await resource.refresh();
-  }, [resource.refresh]);
-  return { ...resource, polling, checkNow };
+    setPoll({ delay: ASSESSMENT_POLL_INITIAL_MS, attempts: 0 });
+    await refresh();
+  }, [refresh]);
+
+  return {
+    ...resource,
+    refresh: checkNow,
+    checkNow,
+    polling: pending && poll.attempts < ASSESSMENT_POLL_MAX_ATTEMPTS,
+  };
 }

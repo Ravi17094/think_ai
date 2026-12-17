@@ -1,12 +1,14 @@
 const jwt = require('jsonwebtoken');
 const { roleSatisfies } = require("../config/roleHierarchy"); // Ensure this file exists, or handle role matching directly
 const { logAccessDenied } = require("../services/auditLogService");
+const { TOKEN_ALGORITHM, getTokenSecret, isDemoAuthEnabled } = require("../config/authConfig");
 
 function requireRole(allowedRoles) {
   return (req, res, next) => {
     const requiredRoles = Array.isArray(allowedRoles) ? allowedRoles : [allowedRoles];
     const authHeader = req.headers.authorization;
-    const demoRole = req.headers["x-demo-role"];
+    // Demo identity headers are only trusted when ALLOW_DEMO_AUTH=true.
+    const demoRole = isDemoAuthEnabled() ? req.headers["x-demo-role"] : undefined;
     const demoUserId = req.headers["x-demo-user-id"];
 
     let userRole = null;
@@ -19,11 +21,12 @@ function requireRole(allowedRoles) {
     // 1. Check for standard Bearer JWT Token
     else if (authHeader && authHeader.startsWith("Bearer ")) {
       const token = authHeader.split(" ")[1];
+      const secret = getTokenSecret();
+      if (!secret) {
+        return res.status(503).json({ success: false, code: "AUTH_NOT_CONFIGURED", message: "Authentication is not configured on this server." });
+      }
       try {
-        // Auth login signs with ACCESS_TOKEN_SECRET when it is configured.
-        // Verify with that same secret so a valid mobile session is accepted
-        // by all protected feature routes (wishlist, staff, and reports).
-        const decoded = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || 'fallback_secret');
+        const decoded = jwt.verify(token, secret, { algorithms: [TOKEN_ALGORITHM] });
         req.user = decoded; // Attach decoded user info (id, email, role)
         req.thinkzAuthenticatedUser = decoded;
         userRole = req.user.role;

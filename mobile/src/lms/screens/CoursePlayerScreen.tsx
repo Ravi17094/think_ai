@@ -1,4 +1,4 @@
-import type { ScrollViewInstance } from "react-native";
+import { LessonCopilot } from "./LessonCopilot";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -7,13 +7,10 @@ import { AppButton } from "@/components/common/AppButton";
 import { ProgressBar } from "@/components/common/ProgressBar";
 import type { ScreenProps } from "@/navigation/types";
 import { lmsApi } from "../api";
-import { HANDOVER_READ_API } from '../deployment';
-import { youtubeEmbed } from '../handoverContracts';
-import { HostedVideo } from '../HostedVideo';
 import { useCoursePlayer } from "@/hooks/useCoursePlayer";
 import { useLms } from "../LmsProvider";
 import { read, storageKey } from "../storage";
-import { Card, Field, LoadState, Message, Screen, styles } from "../ui";
+import { Card, Field, LoadState, Message, Screen, useLmsStyles } from "../ui";
 export function Notes({
   enrollmentId,
   lessonId,
@@ -21,6 +18,7 @@ export function Notes({
   enrollmentId: number;
   lessonId: number;
 }) {
+  const styles = useLmsStyles();
   const { session, online } = useLms();
   const [text, setText] = useState(""),
     [status, setStatus] = useState("");
@@ -38,10 +36,6 @@ export function Notes({
         JSON.stringify({ text: value, dirty: true }),
       );
       setStatus("Saved on this device");
-      if (HANDOVER_READ_API) {
-        setStatus('Saved on this device. Server notes sync is unavailable.');
-        return;
-      }
       if (online) {
         await lmsApi.saveNote(enrollmentId, lessonId, value);
         if (current.current === value) {
@@ -129,13 +123,13 @@ export function CoursePlayerScreen({
   route,
   navigation,
 }: ScreenProps<"CoursePlayer">) {
+  const styles = useLmsStyles();
   const { resource, lesson, lessons, uri, message, download,
     initialPosition, completed, online, playback, downloadCurrent, setSelected } =
     useCoursePlayer(route.params.courseId, route.params.lessonId);
-  const scroll = useRef<ScrollViewInstance>(null);
-  const hosted = lesson?.videoUrl ? youtubeEmbed(lesson.videoUrl) : null;
-  const player = useVideoPlayer(hosted ? null : uri, current => {
+  const player = useVideoPlayer(uri, (current) => {
     current.timeUpdateEventInterval = 1;
+    current.currentTime = initialPosition / 1000;
   });
   useEffect(() => {
     const timeUpdate = player.addListener("timeUpdate", (event) =>
@@ -150,27 +144,27 @@ export function CoursePlayerScreen({
     };
   }, [player, playback, lesson?.durationSeconds]);
   return (
-    <Screen title={resource.data?.course.title || "Course player"} scrollRef={scroll}>
+    <Screen title={resource.data?.course.title || "Course player"}>
       <LoadState {...resource} retry={resource.refresh} />
       {lesson && resource.data ? (
         <>
           <Text style={styles.heading}>{lesson.title}</Text>
-          {youtubeEmbed(lesson.videoUrl) ? (
-            <HostedVideo key={`video:${lesson.id}`} url={youtubeEmbed(lesson.videoUrl)!} />
-          ) : uri ? (
+          {uri ? (
             <VideoView
               key={`${lesson.id}:${uri}`}
               player={player}
               style={{ width: "100%", height: 230, backgroundColor: "#000" }}
               nativeControls
               contentFit="contain"
+              testID="lesson-video"
             />
           ) : (
             <Message text="Video unavailable for this lesson." />
           )}
+          <View style={{ marginTop: 12, marginBottom: 24 }}>
+            <LessonCopilot key={lesson.id} lessonId={lesson.id} online={online} getPosition={() => uri ? player.currentTime : undefined} />
+          </View>
           <Message text={`${completed}/${lessons.length} lessons completed`} />
-          {resource.data.progressPolicy === 'server-only' ? <Message text="Showing your saved course completion. Watching this video cannot update completion until progress sync is enabled." /> : null}
-          {youtubeEmbed(lesson.videoUrl) ? <Message text="This lesson uses the provider's video controls. Offline download is unavailable for this hosted video." /> : null}
           <ProgressBar
             progress={lessons.length ? (completed / lessons.length) * 100 : 0}
             accessibilityLabel="Course completion"
@@ -183,7 +177,7 @@ export function CoursePlayerScreen({
                 : `Downloading ${Math.round(download * 100)}%`
             }
             loading={download !== null}
-            disabled={!online || !lesson.videoUrl || !!youtubeEmbed(lesson.videoUrl)}
+            disabled={!online || !lesson.videoUrl}
             onPress={() => void downloadCurrent()}
           />
           {lesson.content ? (
@@ -192,12 +186,12 @@ export function CoursePlayerScreen({
             </Card>
           ) : null}
           <Notes
-            key={`note:${lesson.id}`}
+            key={lesson.id}
             enrollmentId={resource.data.enrollmentId}
             lessonId={lesson.id}
           />
           {resource.data.course.modules.map((module) => (
-            <Card key={`module:${module.id}`}>
+            <Card key={module.id}>
               <Text style={styles.heading}>{module.title}</Text>
               {module.lessons.map((l) => (
                 <AppButton
@@ -205,9 +199,8 @@ export function CoursePlayerScreen({
                   title={`${l.id === lesson.id ? "▶ " : ""}${l.title}`}
                   variant={l.id === lesson.id ? "primary" : "secondary"}
                   onPress={() => {
-                    if (l.id !== lesson.id) player.pause();
+                    player.pause();
                     setSelected(l.id);
-                    scroll.current?.scrollTo({ y: 0, animated: true });
                   }}
                 />
               ))}

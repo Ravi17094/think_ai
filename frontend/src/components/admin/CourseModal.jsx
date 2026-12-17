@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
 import InputField from '../common/InputField';
 import Button from '../common/Button';
 
+/* eslint-disable react-hooks/set-state-in-effect */
+
 const EMPTY_COURSE = {
   title: '',
   description: '',
-  instructor: '',
   duration: '',
   category: '',
   level: 'Beginner',
@@ -27,6 +28,8 @@ export default function CourseModal({ isOpen, onClose, course, onSave }) {
     }
   }, [course, isOpen]);
 
+  if (!isOpen) return null;
+
   const handleChange = (e) => {
     const { name, value, type } = e.target;
     setFormData({
@@ -37,7 +40,7 @@ export default function CourseModal({ isOpen, onClose, course, onSave }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSave(formData);
+    if (onSave) onSave(formData);
   };
 
   return (
@@ -72,17 +75,6 @@ export default function CourseModal({ isOpen, onClose, course, onSave }) {
             className="w-full bg-[#0D1220] border border-gray-700 rounded-lg px-4 py-2.5 text-white focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 transition-colors"
           />
         </div>
-
-        <InputField
-          label="Instructor Name"
-          id="instructor"
-          name="instructor"
-          type="text"
-          value={formData.instructor}
-          onChange={handleChange}
-          placeholder="e.g. Priya Sharma"
-          required
-        />
 
         <div className="grid grid-cols-2 gap-4">
           <InputField
@@ -166,7 +158,7 @@ export default function CourseModal({ isOpen, onClose, course, onSave }) {
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-gray-400 hover:text-white transition-colors"
+            className="px-4 py-2 text-sm font-medium text-gray-400 hover:text-white transition-colors cursor-pointer"
           >
             Cancel
           </button>
@@ -179,4 +171,3 @@ export default function CourseModal({ isOpen, onClose, course, onSave }) {
     </Modal>
   );
 }
-

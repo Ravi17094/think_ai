@@ -241,7 +241,7 @@ describe("checkoutApi discount validation (client customization)", () => {
     },
   };
 
-  it("validates a discount code against /api/v1/payments/validate-discount", async () => {
+  it("validates a discount code against /api/payments/validate-discount", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
@@ -258,7 +258,7 @@ describe("checkoutApi discount validation (client customization)", () => {
 
     expect(payload.data.discountAmount).toBe(250);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toContain("/v1/payments/validate-discount");
+    expect(url).toMatch(/\/api\/payments\/validate-discount$/);
     expect(JSON.parse(init.body)).toMatchObject({
       code: "WELCOME25",
       costCenter: "HR-2501",

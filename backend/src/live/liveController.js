@@ -14,27 +14,38 @@ function isValidationError(error) {
 }
 
 function handleError(res, error, defaultMessage) {
-    if (error && error.code === "OPTION_NOT_FOUND") {
-        return res.status(404).json({ success: false, message: "Poll option not found" });
+    if (error && (error.code === "OPTION_NOT_FOUND" || error.code === "NOT_FOUND")) {
+        return res.status(404).json({
+            success: false,
+            message: error.message || "Live session not found"
+        });
     }
     if (error && error.code === "VALIDATION") {
         return res.status(400).json({ success: false, message: error.message });
     }
-    if (error && error.code === "FORBIDDEN") {
-        return res.status(403).json({ success: false, message: error.message });
-    }
-    if (error && error.code === "NOT_FOUND") {
-        return res.status(404).json({ success: false, message: error.message });
-    }
     if (error && error.code === "CONFLICT") {
         return res.status(409).json({ success: false, message: error.message });
+    }
+    if (error && error.code === "FORBIDDEN") {
+        return res.status(403).json({ success: false, message: error.message });
     }
     console.error(defaultMessage, error);
     return res.status(500).json({ success: false, message: defaultMessage });
 }
 
-function listSessions(_req, res) {
-    return service.listSessions()
+function getSession(req, res) {
+    return service
+        .getSession(req.params.id)
+        .then((session) => {
+            if (!session) return res.status(404).json({ success: false, message: "Live session not found" });
+            return res.status(200).json({ success: true, data: session });
+        })
+        .catch((error) => handleError(res, error, "Failed to load session"));
+}
+
+function listSessions(req, res) {
+    return service
+        .listSessions()
         .then((sessions) => res.status(200).json({ success: true, data: sessions }))
         .catch((error) => handleError(res, error, "Failed to load live sessions"));
 }
@@ -43,24 +54,29 @@ function createSession(req, res) {
     if (!canManageSession(req.user)) {
         const error = new Error("Only an Instructor or Admin can create a live class");
         error.code = "FORBIDDEN";
-        return handleError(res, error, "Failed to create session");
+        return handleError(res, error, "Failed to create live session");
     }
-    return service.createSession({ ...req.body, hostId: req.user.id })
-        .then((session) => res.status(201).json({ success: true, data: session }))
-        .catch((error) => handleError(res, error, "Failed to create session"));
-}
-
-function getSession(req, res) {
+    const id = String(
+        (req.body && req.body.id) ||
+        `live-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    );
     return service
-        .ensureSession(req.params.id)
-        .then((session) => res.status(200).json({ success: true, data: session }))
-        .catch((error) => handleError(res, error, "Failed to load session"));
+        .createSession(id, req.user, {
+            title: req.body && req.body.title,
+            scheduledAt: req.body && req.body.scheduledAt,
+            status: req.body && req.body.status,
+        })
+        .then((session) => res.status(201).json({ success: true, data: session }))
+        .catch((error) => handleError(res, error, "Failed to create live session"));
 }
 
 function joinSession(req, res) {
     return service
         .joinSession(req.params.id, req.user)
-        .then((session) => res.status(200).json({ success: true, data: session }))
+        .then((session) => {
+            if (!session) return res.status(404).json({ success: false, message: "Live session not found" });
+            return res.status(200).json({ success: true, data: session });
+        })
         .catch((error) => handleError(res, error, "Failed to join session"));
 }
 
@@ -88,27 +104,37 @@ function updateSessionStatus(req, res) {
         .catch((error) => handleError(res, error, "Failed to update session status"));
 }
 
-async function createJitsiToken(req, res) {
+function createJitsiToken(req, res) {
     const secret = process.env.JITSI_JWT_SECRET;
     const appId = process.env.JITSI_APP_ID;
     const domain = process.env.JITSI_DOMAIN;
-    const issuer = process.env.JITSI_JWT_ISSUER || appId;
-    const audience = process.env.JITSI_JWT_AUDIENCE || appId;
-    const algorithm = process.env.JITSI_JWT_ALGORITHM || "HS256";
+    const audience = process.env.JITSI_JWT_AUDIENCE?.trim() || 'jitsi';
     if (!secret || !appId || !domain) {
         return res.status(503).json({ success: false, message: "Jitsi is not configured for this environment" });
     }
-    if (algorithm !== "HS256") {
-        return res.status(503).json({ success: false, message: "Only HS256 is supported for this Jitsi environment" });
-    }
-    try { await service.getSession(req.params.id); }
-    catch (error) { return handleError(res, error, "Failed to load live session"); }
-    const room = `thinkz-${String(req.params.id).replace(/[^a-z0-9_-]/gi, "-")}`;
-    const token = jwt.sign({
-        aud: audience, iss: issuer, sub: domain, room,
-        context: { user: { id: String(req.user.id), name: req.user.name || "Participant" } },
-    }, secret, { expiresIn: "10m", algorithm: "HS256" });
-    return res.status(200).json({ success: true, data: { domain, room, token, expiresInSeconds: 600 } });
+    return service
+        .getSession(req.params.id)
+        .then((session) => {
+            if (!session) {
+                return res.status(404).json({ success: false, message: "Live session not found" });
+            }
+            const room = `thinkz-${String(req.params.id).replace(/[^a-z0-9_-]/gi, "-")}`;
+            const userContext = { id: String(req.user.id), name: req.user.name || "Participant" };
+            // Prosody must enforce token affiliation before this claim can grant
+            // or restrict host privileges. Keep it opt-in until staging is verified.
+            if (process.env.JITSI_JWT_MODERATOR_CLAIMS === 'true') {
+                userContext.moderator = session.hostId != null && req.user.id != null && String(session.hostId) === String(req.user.id);
+            }
+            const token = jwt.sign({
+                aud: audience, iss: appId, sub: domain, room,
+                context: { user: userContext },
+            }, secret, { expiresIn: "10m" });
+            return res.status(200).json({
+                success: true,
+                data: { room, token, domain, appId, expiresInSeconds: 600 }
+            });
+        })
+        .catch((error) => handleError(res, error, "Failed to create video room token"));
 }
 
 function getMessages(req, res) {
@@ -133,6 +159,11 @@ function deleteMessage(req, res) {
 }
 
 function createPoll(req, res) {
+    if (!canManageSession(req.user)) {
+        const error = new Error("Only an Instructor or Admin can create a poll");
+        error.code = "FORBIDDEN";
+        return handleError(res, error, "Failed to create poll");
+    }
     return service
         .createPoll(req.params.id, req.user, req.body || {})
         .then((poll) => res.status(201).json({ success: true, data: poll }))
@@ -157,6 +188,11 @@ function getBreakoutRooms(req, res) {
 }
 
 function createBreakoutRoom(req, res) {
+    if (!canManageSession(req.user)) {
+        const error = new Error("Only an Instructor or Admin can create a breakout room");
+        error.code = "FORBIDDEN";
+        return handleError(res, error, "Failed to create breakout room");
+    }
     return service
         .createBreakoutRoom(req.params.id, req.body && req.body.name)
         .then((room) => res.status(201).json({ success: true, data: room }))
@@ -181,9 +217,9 @@ function leaveBreakoutRoom(req, res) {
 }
 
 module.exports = {
+    getSession,
     listSessions,
     createSession,
-    getSession,
     joinSession,
     updateSessionStatus,
     createJitsiToken,

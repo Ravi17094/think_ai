@@ -4,6 +4,26 @@ const service =
 
 /*
  * ----------------------------------------------------
+ * Access scope
+ * ----------------------------------------------------
+ *
+ * Staff see every enrollment; anyone else (Learner) only sees their own,
+ * matched on the verified account email. The role comes from the database
+ * via the strict auth middleware (req.lmsUser), never from the client.
+ */
+
+const STAFF_ROLES = new Set(["ADMIN", "SUPERADMIN", "INSTRUCTOR", "TA"]);
+
+const isStaff = (user) =>
+    Boolean(user) && STAFF_ROLES.has(String(user.role).toUpperCase());
+
+const ownsEnrollment = (user, enrollment) =>
+    Boolean(user && user.email && enrollment && enrollment.studentEmail) &&
+    user.email.toLowerCase() === enrollment.studentEmail.toLowerCase();
+
+
+/*
+ * ----------------------------------------------------
  * Get all enrollments
  * ----------------------------------------------------
  */
@@ -15,8 +35,11 @@ const getEnrollments = async (
 
     try {
 
-        const enrollments =
-            await service.getAllEnrollments();
+        const user = req.lmsUser;
+
+        const enrollments = isStaff(user)
+            ? await service.getAllEnrollments()
+            : await service.getAllEnrollments({ studentEmail: user.email });
 
 
         return res.status(200).json({
@@ -64,7 +87,11 @@ const getEnrollmentById = async (
             );
 
 
-        if (!enrollment) {
+        // 404 (not 403) for other learners' records: don't reveal existence.
+        if (
+            !enrollment ||
+            (!isStaff(req.lmsUser) && !ownsEnrollment(req.lmsUser, enrollment))
+        ) {
 
             return res.status(404).json({
 

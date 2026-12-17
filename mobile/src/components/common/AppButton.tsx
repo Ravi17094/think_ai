@@ -64,7 +64,13 @@ export function AppButton({
       testID={testID}>
       {loading ? (
         <ActivityIndicator
-          color={variant === 'secondary' ? palette.textPrimary : palette.textInverse}
+          color={
+            variant === 'secondary'
+              ? palette.textPrimary
+              : variant === 'primary'
+                ? palette.textOnBrand
+                : palette.textInverse
+          }
           size="small"
           style={styles.spinner}
         />
@@ -74,7 +80,7 @@ export function AppButton({
       <Text
         style={[
           styles.label,
-          variant === 'primary' && {color: palette.textPrimary},
+          variant === 'primary' && styles.primaryLabel,
           variant === 'secondary' && styles.secondaryLabel,
         ]}>
         {label}
@@ -117,6 +123,11 @@ const createStyles = (palette: Palette) =>
     ...typography.label,
     color: palette.textInverse,
     fontWeight: '700',
+  },
+  // Always white on the purple brand fill (dark 5.7:1, light 7.1:1). The old
+  // `textPrimary` override gave dark-on-purple (2.5:1) in the light theme.
+  primaryLabel: {
+    color: palette.textOnBrand,
   },
   secondaryLabel: {
     color: palette.textPrimary,

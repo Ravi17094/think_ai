@@ -3,10 +3,12 @@ import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError } from "@/api/http";
 import { getRbacMatrix, saveRbacPermission, type RbacMatrix } from "@/api/staffApi";
-import { palette, radii, spacing, typography } from "@/theme/tokens";
+import { radii, spacing, typography, type Palette } from "@/theme/tokens";
+import { useThemedStyles } from "@/theme/useThemedStyles";
 import { StaffButton, StaffNotice, StaffPageHeader, StaffSection, staffStyles } from "./staffUi";
 
 export function RbacMatrixScreen() {
+  const styles = useThemedStyles(createStyles);
   const [matrix, setMatrix] = useState<RbacMatrix | null>(null);
   const [role, setRole] = useState("");
   const [notice, setNotice] = useState("Loading role permissions…");
@@ -75,7 +77,7 @@ export function RbacMatrixScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: Palette) => StyleSheet.create({
   roleList: { flexDirection: "row", gap: spacing.xs, flexWrap: "wrap" },
   role: { minHeight: 44, paddingHorizontal: spacing.md, borderRadius: radii.pill, borderWidth: 1, borderColor: palette.borderStrong, backgroundColor: palette.surface, justifyContent: "center" },
   activeRole: { borderColor: palette.brand, backgroundColor: "#28164E" },

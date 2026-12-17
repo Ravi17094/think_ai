@@ -10,11 +10,14 @@ const {
     createCourse,
     updateCourse,
     deleteCourse,
-    getCourseBatches
+    getCourseBatches,
+    getCourseContent
 } = require("../controllers/courseController");
 const {
-    validateCourseId,
-    validateCourseUpdate
+  validateCourseCreate,
+  validateCourseUpdate,
+  validateCourseId,
+  validateCourseParamId
 } = require("../validations/courseValidation");
 
 /**
@@ -55,7 +58,8 @@ router.get("/", getCourses);
  *       404:
  *         description: Course not found
  */
-router.get("/:id", getCourseById);
+router.get("/:courseId/content", validateCourseParamId, getCourseContent);
+router.get("/:id", validateCourseId, getCourseById);
 
 /**
  * @swagger
@@ -101,7 +105,7 @@ router.get("/:id", getCourseById);
  *       201:
  *         description: Course created successfully
  */
-router.post("/", createCourse);
+router.post("/", authenticateToken, authorizeRoles("Admin"), validateCourseCreate, createCourse);
 
 /**
  * @swagger
@@ -202,6 +206,6 @@ router.delete(
  *       200:
  *         description: List of batches
  */
-router.get("/:courseId/batches", getCourseBatches);
+router.get("/:courseId/batches", validateCourseParamId, getCourseBatches);
 
 module.exports = router;

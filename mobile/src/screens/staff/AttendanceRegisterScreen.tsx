@@ -8,7 +8,9 @@ import {
   type AttendanceRecord,
   type AttendanceStatus,
 } from "@/api/staffApi";
-import { palette, radii, spacing, typography } from "@/theme/tokens";
+import { radii, spacing, typography, type Palette } from "@/theme/tokens";
+import { useTheme } from "@/theme/ThemeProvider";
+import { useThemedStyles } from "@/theme/useThemedStyles";
 import { StaffButton, StaffNotice, StaffPageHeader, StaffSection, staffStyles } from "./staffUi";
 
 const statusOrder: AttendanceStatus[] = ["PRESENT", "TARDY", "ABSENT", "EXCUSED"];
@@ -21,6 +23,8 @@ const statusLabels: Record<AttendanceStatus, string> = {
 };
 
 export function AttendanceRegisterScreen() {
+  const { palette } = useTheme();
+  const styles = useThemedStyles(createStyles);
   const [sessionDate, setSessionDate] = useState(today);
   const [sessionTitle, setSessionTitle] = useState("TA session");
   const [records, setRecords] = useState<AttendanceRecord[]>([]);
@@ -98,7 +102,7 @@ export function AttendanceRegisterScreen() {
                   <Text style={styles.name}>{record.studentName}</Text>
                   <Text numberOfLines={1} style={styles.course}>{record.courseTitle}</Text>
                 </View>
-                <Pressable onPress={() => cycle(record)} style={[styles.status, statusStyle(record.status)]} accessibilityRole="button">
+                <Pressable onPress={() => cycle(record)} style={[styles.status, statusStyle(record.status, styles)]} accessibilityRole="button">
                   <Text style={styles.statusText}>{statusLabels[record.status]}</Text>
                 </Pressable>
               </View>
@@ -114,7 +118,7 @@ export function AttendanceRegisterScreen() {
   );
 }
 
-function statusStyle(status: AttendanceStatus) {
+function statusStyle(status: AttendanceStatus, styles: ReturnType<typeof createStyles>) {
   switch (status) {
     case "PRESENT": return styles.statusPRESENT;
     case "TARDY": return styles.statusTARDY;
@@ -123,7 +127,7 @@ function statusStyle(status: AttendanceStatus) {
   }
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: Palette) => StyleSheet.create({
   summary: { backgroundColor: "#21164A", borderColor: palette.brand, borderWidth: 1, borderRadius: radii.xl, padding: spacing.lg },
   summaryLabel: { ...typography.label, color: palette.textSecondary },
   summaryValue: { ...typography.display, color: palette.textPrimary, marginTop: spacing.xxs },

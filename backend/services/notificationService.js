@@ -1,49 +1,62 @@
 const sgMail = require('@sendgrid/mail');
+const twilio = require('twilio');
 require('dotenv').config();
 
-// Configure SendGrid API Key
+// Configure providers only when credentials exist so offline/test imports do
+// not trigger SDK configuration errors.
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
 }
 
-// Configure Twilio Client
-let twilioClient;
-
-// Pure template helpers are kept separate from delivery so they can be reused
-// by the queue worker and safely previewed or tested without email credentials.
-function enrollmentConfirmationEmail({ name, courseName } = {}) {
-  const learnerName = name || 'Learner';
-  const course = courseName || 'your course';
-  return {
-    subject: `Enrollment confirmed — ${course}`,
-    text: `Hi ${learnerName}, your enrollment in ${course} has been confirmed. You can now begin learning.`,
-    html: `<p>Hi ${escapeHtml(learnerName)},</p><p>Your enrollment in <strong>${escapeHtml(course)}</strong> has been confirmed. You can now begin learning.</p>`,
-  };
-}
-
-function certificateEmail({ name, courseName, certificateId, certificateUrl } = {}) {
-  const learnerName = name || 'Learner';
-  const course = courseName || 'your course';
-  const id = certificateId || 'pending';
-  const url = certificateUrl || '';
-  return {
-    subject: `Your certificate — ${course}`,
-    text: `Hi ${learnerName}, your certificate for ${course} is ready. Certificate ID: ${id}.${url ? ` Verify or download it: ${url}` : ''}`,
-    html: `<p>Hi ${escapeHtml(learnerName)},</p><p>Your certificate for <strong>${escapeHtml(course)}</strong> is ready.</p><p>Certificate ID: <strong>${escapeHtml(id)}</strong></p>${url ? `<p><a href="${escapeHtml(url)}">Verify or download your certificate</a></p>` : ''}`,
-  };
-}
+// Configure Twilio Client (guarded)
+let twilioClient = process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN
+  ? twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN)
+  : null;
 
 function escapeHtml(value) {
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[character]);
+}
+
+function enrollmentConfirmationEmail({ name, courseName }) {
+  const learnerName = String(name || 'Learner');
+  const title = String(courseName || 'your course');
+  return {
+    subject: `Enrollment confirmed: ${title}`,
+    text: `Hello ${learnerName}, your enrollment in ${title} is confirmed.`,
+    html: `<p>Hello ${escapeHtml(learnerName)},</p><p>Your enrollment in <strong>${escapeHtml(title)}</strong> is confirmed.</p>`,
+  };
+}
+
+function certificateEmail({ name, courseName, certificateId, certificateUrl }) {
+  const learnerName = String(name || 'Learner');
+  const title = String(courseName || 'your course');
+  const identifier = String(certificateId || '');
+  const verificationUrl = String(certificateUrl || '');
+  return {
+    subject: `Certificate awarded: ${title}`,
+    text: `Hello ${learnerName}, your certificate for ${title} is ready. Certificate ID: ${identifier}. Verify it at ${verificationUrl}`,
+    html: `<p>Hello ${learnerName},</p><p>Your certificate for <strong>${escapeHtml(title)}</strong> is ready.</p><p>Certificate ID: <strong>${escapeHtml(identifier)}</strong></p><p><a href="${escapeHtml(verificationUrl)}">Verify certificate</a></p>`,
+  };
+}
+
+// Clear "not configured" errors (HTTP 503) instead of opaque SDK failures.
+function notConfigured(message) {
+  const error = new Error(message);
+  error.status = 503;
+  return error;
 }
 
 // Function to send a test email via SendGrid
 async function sendTestEmail(toEmail) {
+  if (!process.env.SENDGRID_API_KEY || !process.env.FROM_EMAIL) {
+    throw notConfigured('Email is not configured (SENDGRID_API_KEY / FROM_EMAIL missing).');
+  }
   const msg = {
     to: toEmail,
     from: process.env.FROM_EMAIL,
@@ -55,11 +68,16 @@ async function sendTestEmail(toEmail) {
 
 // Function to send a test SMS via Twilio
 async function sendTestSMS(toPhone) {
+  const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUM } = process.env;
+  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_PHONE_NUM) {
+    throw notConfigured('SMS is not configured (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN / TWILIO_PHONE_NUM missing).');
+  }
   if (!twilioClient) {
-    twilioClient = require('twilio')(
-      process.env.TWILIO_ACCOUNT_SID,
-      process.env.TWILIO_AUTH_TOKEN
-    );
+    if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN) {
+      twilioClient = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+    } else {
+      throw new Error('Twilio is not configured.');
+    }
   }
   return twilioClient.messages.create({
     body: "Janadeep's Twilio SMS notification.",
@@ -68,10 +86,25 @@ async function sendTestSMS(toPhone) {
   });
 }
 
-// Export the functions for use in other files
+async function sendEmail({ to, subject, text, html }) {
+  if (!to) throw new Error('Recipient email is required');
+  if (!process.env.SENDGRID_API_KEY || !process.env.FROM_EMAIL) {
+    return { ok: true, dev: true };
+  }
+  return sgMail.send({ to, from: process.env.FROM_EMAIL, subject, text, ...(html ? { html } : {}) });
+}
+
+const sendEnrollmentConfirmationEmail = ({ to, ...details }) =>
+  sendEmail({ to, ...enrollmentConfirmationEmail(details) });
+const sendCertificateEmail = ({ to, ...details }) =>
+  sendEmail({ to, ...certificateEmail(details) });
+
 module.exports = {
   sendTestEmail,
   sendTestSMS,
+  sendEmail,
   enrollmentConfirmationEmail,
   certificateEmail,
+  sendEnrollmentConfirmationEmail,
+  sendCertificateEmail,
 };

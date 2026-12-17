@@ -4,10 +4,15 @@ const router = express.Router();
 
 const {
     createAssessment,
+    getAllAssessments,
+    updateAssessment,
+    deleteAssessment,
     getAssessmentById,
+    getEnrollmentAssessmentStatus,
+    startAssessment,
     submitAssessment,
     getAssessmentAnalytics,
-    startAssessment,
+    getAssessmentSubmissions,
     createCodingQuestion,
     getCodingQuestions,
     getCodingQuestionById,
@@ -52,7 +57,10 @@ const learnerOnly = [authenticateToken, authorizeRoles("Learner")];
  * /api/assessments:
  *   post:
  *     summary: Create a new assessment
+ *     description: Admin only. MCQ questions need at least 2 options with exactly one correct; CODING questions need at least one test case. Question types must match the assessment type.
  *     tags: [Assessments]
+ *     security:
+ *       - bearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -61,6 +69,7 @@ const learnerOnly = [authenticateToken, authorizeRoles("Learner")];
  *             type: object
  *             required:
  *               - title
+ *               - type
  *               - totalMarks
  *               - moduleId
  *               - questions
@@ -71,6 +80,12 @@ const learnerOnly = [authenticateToken, authorizeRoles("Learner")];
  *               description:
  *                 type: string
  *                 example: Basic Java assessment
+ *               type:
+ *                 type: string
+ *                 enum:
+ *                   - MCQ
+ *                   - CODING
+ *                 example: MCQ
  *               totalMarks:
  *                 type: integer
  *                 example: 10
@@ -121,11 +136,35 @@ const learnerOnly = [authenticateToken, authorizeRoles("Learner")];
  *                           isCorrect:
  *                             type: boolean
  *                             example: true
+ *                     testCases:
+ *                       type: array
+ *                       description: Required for CODING questions
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           input:
+ *                             type: string
+ *                             example: "1 2"
+ *                           expectedOutput:
+ *                             type: string
+ *                             example: "3"
  *     responses:
  *       201:
  *         description: Assessment created successfully
  *       400:
- *         description: Assessment validation failed
+ *         description: Assessment validation failed (field-level errors)
+ *         content:
+ *           application/json:
+ *             example: { success: false, message: "Assessment validation failed", errors: ["type must be either MCQ or CODING", "questions[0].options must have exactly one correct option"] }
+ *       401:
+ *         description: Not signed in
+ *       403:
+ *         description: Admin access required
+ *       404:
+ *         description: Module not found
+ *         content:
+ *           application/json:
+ *             example: { success: false, message: "Module not found" }
  *       500:
  *         description: Internal server error
  */
@@ -900,484 +939,6 @@ router.delete(
     ...adminOnly,
     deleteCodingTestCase
 );
-
-// ============================================================
-// EXPORT
-// ============================================================
-
-// ============================================================
-// ADMIN - CREATE CODING QUESTION
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-questions:
- *   post:
- *     summary: Create a GeeksforGeeks-style coding question
- *     tags: [Admin Coding Questions]
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - assessmentId
- *               - questionText
- *               - testCases
- *             properties:
- *               assessmentId:
- *                 type: integer
- *                 example: 1
- *               title:
- *                 type: string
- *                 example: Find Maximum Element
- *               questionText:
- *                 type: string
- *                 example: Find the maximum element in an array.
- *               difficulty:
- *                 type: string
- *                 enum:
- *                   - EASY
- *                   - MEDIUM
- *                   - HARD
- *                 example: EASY
- *               marks:
- *                 type: number
- *                 example: 10
- *               order:
- *                 type: integer
- *                 example: 1
- *               problemStatement:
- *                 type: string
- *                 example: Given an array of integers, find the largest element.
- *               inputFormat:
- *                 type: string
- *                 example: First line contains N. Second line contains N integers.
- *               outputFormat:
- *                 type: string
- *                 example: Print the largest element.
- *               constraints:
- *                 type: string
- *                 example: 1 <= N <= 100000
- *               explanation:
- *                 type: string
- *                 example: Iterate through the array and keep track of the maximum.
- *               examples:
- *                 type: array
- *                 items:
- *                   type: object
- *                   properties:
- *                     input:
- *                       type: string
- *                       example: "5\n10 20 5 40 30"
- *                     output:
- *                       type: string
- *                       example: "40"
- *                     explanation:
- *                       type: string
- *                       example: "40 is the maximum element."
- *               supportedLanguages:
- *                 type: array
- *                 items:
- *                   type: string
- *                 example:
- *                   - python
- *                   - javascript
- *                   - java
- *                   - cpp
- *               starterCode:
- *                 type: object
- *                 example:
- *                   python: "# Write your solution here"
- *                   javascript: "// Write your solution here"
- *                   java: "public class Main {}"
- *                   cpp: "#include <iostream>"
- *               testCases:
- *                 type: array
- *                 items:
- *                   type: object
- *                   required:
- *                     - expectedOutput
- *                   properties:
- *                     input:
- *                       type: string
- *                       example: "5\n10 20 5 40 30"
- *                     expectedOutput:
- *                       type: string
- *                       example: "40"
- *                     marks:
- *                       type: number
- *                       example: 2
- *                     isHidden:
- *                       type: boolean
- *                       example: false
- *     responses:
- *       201:
- *         description: Coding question created successfully
- *       400:
- *         description: Invalid coding question
- *       404:
- *         description: Assessment not found
- *       500:
- *         description: Internal server error
- */
-
-router.post(
-    "/admin/coding-questions",
-    ...adminOnly,
-    createCodingQuestion
-);
-
-
-// ============================================================
-// ADMIN - GET CODING QUESTIONS
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/assessments/{assessmentId}/coding-questions:
- *   get:
- *     summary: Get all coding questions for an assessment
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: assessmentId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Coding questions retrieved successfully
- *       400:
- *         description: Invalid assessment ID
- *       500:
- *         description: Internal server error
- */
-
-router.get(
-    "/admin/assessments/:assessmentId/coding-questions",
-    ...adminOnly,
-    getCodingQuestions
-);
-
-
-// ============================================================
-// ADMIN - GET CODING QUESTION
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-questions/{questionId}:
- *   get:
- *     summary: Get coding question by ID
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: questionId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Coding question retrieved successfully
- *       400:
- *         description: Invalid question ID
- *       404:
- *         description: Coding question not found
- *       500:
- *         description: Internal server error
- */
-
-router.get(
-    "/admin/coding-questions/:questionId",
-    ...adminOnly,
-    getCodingQuestionById
-);
-
-
-// ============================================================
-// ADMIN - UPDATE CODING QUESTION
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-questions/{questionId}:
- *   put:
- *     summary: Update coding question
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: questionId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               title:
- *                 type: string
- *               questionText:
- *                 type: string
- *               difficulty:
- *                 type: string
- *                 enum:
- *                   - EASY
- *                   - MEDIUM
- *                   - HARD
- *               marks:
- *                 type: number
- *               problemStatement:
- *                 type: string
- *               inputFormat:
- *                 type: string
- *               outputFormat:
- *                 type: string
- *               constraints:
- *                 type: string
- *               explanation:
- *                 type: string
- *               examples:
- *                 type: array
- *               supportedLanguages:
- *                 type: array
- *               starterCode:
- *                 type: object
- *     responses:
- *       200:
- *         description: Coding question updated successfully
- *       400:
- *         description: Invalid question
- *       404:
- *         description: Coding question not found
- *       500:
- *         description: Internal server error
- */
-
-router.put(
-    "/admin/coding-questions/:questionId",
-    ...adminOnly,
-    updateCodingQuestion
-);
-
-
-// ============================================================
-// ADMIN - DELETE CODING QUESTION
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-questions/{questionId}:
- *   delete:
- *     summary: Delete coding question
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: questionId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Coding question deleted successfully
- *       400:
- *         description: Invalid question ID
- *       404:
- *         description: Coding question not found
- *       500:
- *         description: Internal server error
- */
-
-router.delete(
-    "/admin/coding-questions/:questionId",
-    ...adminOnly,
-    deleteCodingQuestion
-);
-
-
-// ============================================================
-// ADMIN - CREATE TEST CASE
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-questions/{questionId}/test-cases:
- *   post:
- *     summary: Create a coding test case
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: questionId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             required:
- *               - expectedOutput
- *             properties:
- *               input:
- *                 type: string
- *                 example: "5\n10 20 5 40 30"
- *               expectedOutput:
- *                 type: string
- *                 example: "40"
- *               marks:
- *                 type: number
- *                 example: 2
- *               isHidden:
- *                 type: boolean
- *                 example: true
- *     responses:
- *       201:
- *         description: Test case created successfully
- *       400:
- *         description: Invalid test case
- *       404:
- *         description: Coding question not found
- *       500:
- *         description: Internal server error
- */
-
-router.post(
-    "/admin/coding-questions/:questionId/test-cases",
-    ...adminOnly,
-    createCodingTestCase
-);
-
-
-// ============================================================
-// ADMIN - GET TEST CASES
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-questions/{questionId}/test-cases:
- *   get:
- *     summary: Get test cases for a coding question
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: questionId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Test cases retrieved successfully
- *       400:
- *         description: Invalid question ID
- *       404:
- *         description: Coding question not found
- *       500:
- *         description: Internal server error
- */
-
-router.get(
-    "/admin/coding-questions/:questionId/test-cases",
-    ...adminOnly,
-    getCodingTestCases
-);
-
-
-// ============================================================
-// ADMIN - UPDATE TEST CASE
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-test-cases/{testCaseId}:
- *   put:
- *     summary: Update coding test case
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: testCaseId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     requestBody:
- *       required: true
- *       content:
- *         application/json:
- *           schema:
- *             type: object
- *             properties:
- *               input:
- *                 type: string
- *               expectedOutput:
- *                 type: string
- *               marks:
- *                 type: number
- *               isHidden:
- *                 type: boolean
- *     responses:
- *       200:
- *         description: Test case updated successfully
- *       400:
- *         description: Invalid test case
- *       404:
- *         description: Coding test case not found
- *       500:
- *         description: Internal server error
- */
-
-router.put(
-    "/admin/coding-test-cases/:testCaseId",
-    ...adminOnly,
-    updateCodingTestCase
-);
-
-
-// ============================================================
-// ADMIN - DELETE TEST CASE
-// ============================================================
-
-/**
- * @swagger
- * /api/admin/coding-test-cases/{testCaseId}:
- *   delete:
- *     summary: Delete coding test case
- *     tags: [Admin Coding Questions]
- *     parameters:
- *       - in: path
- *         name: testCaseId
- *         required: true
- *         schema:
- *           type: integer
- *         example: 1
- *     responses:
- *       200:
- *         description: Test case deleted successfully
- *       400:
- *         description: Invalid test case ID
- *       404:
- *         description: Coding test case not found
- *       500:
- *         description: Internal server error
- */
-
-router.delete(
-    "/admin/coding-test-cases/:testCaseId",
-    ...adminOnly,
-    deleteCodingTestCase
-);
-
 
 // ============================================================
 // EXPORT

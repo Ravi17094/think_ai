@@ -36,6 +36,10 @@ jobs:
         working-directory: backend
         run: npm run lint
 
+      - name: Assessment validation regression tests
+        working-directory: backend
+        run: node --test assessmentValidation.test.js
+
       - name: Backend CI tests
         working-directory: backend
         run: npm run test:ci
@@ -71,22 +75,65 @@ jobs:
         working-directory: frontend
         run: npm run build
 
+  copilot-integration-test:
+    name: Copilot Integration Tests
+    runs-on: ubuntu-latest
+    needs:
+      - backend-quality
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --legacy-peer-deps
+
+      - name: Run Copilot integration & coverage suite
+        working-directory: backend
+        run: npm run test:copilot
+
+      - name: Staging Copilot health & endpoint check
+        env:
+          STAGING_URL: ${{ vars.STAGING_API_URL || 'https://40.192.27.248' }}
+        run: |
+          STATUS="$(curl -sk -o /dev/null -w '%{http_code}' "${STAGING_URL}/api/health" || true)"
+          echo "Staging /api/health HTTP status: ${STATUS}"
+          if [ "$STATUS" != "200" ]; then
+            echo "ERROR: Staging health check failed with status ${STATUS}"
+            exit 1
+          fi
+
   docker-build:
     name: Backend Docker Build
     runs-on: ubuntu-latest
     needs:
       - backend-quality
+      - copilot-integration-test
       - frontend-quality
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Build production backend image
-        run: |
-          docker build \
-            -t thinkz-prod-api:ci \
-            ./backend
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production backend image (with LLM/SDK layer cache)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          load: true
+          tags: thinkz-prod-api:ci
+          cache-from: type=gha,scope=backend-llm-deps
+          cache-to: type=gha,mode=max,scope=backend-llm-deps
 
       - name: Verify image size
         run: |

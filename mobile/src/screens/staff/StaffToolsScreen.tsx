@@ -1,16 +1,18 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { signOut } from "@/api/session";
+import { allowsAudience } from "@/lms/access";
+import { useLms } from "@/lms/LmsProvider";
 import type { ScreenProps } from "@/navigation/types";
 import { palette, radii, typography } from "@/theme/tokens";
 
 const tools = [
-  { route: "LiveStudio" as const, icon: "●", title: "Live Studio", detail: "Chat, polls, attendees and breakout rooms" },
-  { route: "AttendanceRegister" as const, icon: "✓", title: "Attendance", detail: "Mark and save the class register" },
-  { route: "AttendanceReport" as const, icon: "↗", title: "Attendance report", detail: "Filter records and share a CSV" },
-  { route: "GradingQueue" as const, icon: "✦", title: "Grading queue", detail: "Review submissions and grade in bulk" },
-  { route: "InstructorControls" as const, icon: "☷", title: "Instructor controls", detail: "Prepare and manage your live session" },
-  { route: "RbacMatrix" as const, icon: "⌘", title: "Role permissions", detail: "Review secure role-based access" },
+  { route: "LiveStudio" as const, audience: "instructor" as const, icon: "●", title: "Live Studio", detail: "Chat, polls, attendees and breakout rooms" },
+  { route: "AttendanceRegister" as const, audience: "staff" as const, icon: "✓", title: "Attendance", detail: "Mark and save the class register" },
+  { route: "AttendanceReport" as const, audience: "staff" as const, icon: "↗", title: "Attendance report", detail: "Filter records and share a CSV" },
+  { route: "GradingQueue" as const, audience: "staff" as const, icon: "✦", title: "Grading queue", detail: "Review submissions and grade in bulk" },
+  { route: "InstructorControls" as const, audience: "staff" as const, icon: "☷", title: "Instructor controls", detail: "Prepare and manage your live session" },
+  { route: "RbacMatrix" as const, audience: "admin" as const, icon: "⌘", title: "Role permissions", detail: "Review secure role-based access" },
 ];
 
 const tabs = [
@@ -22,6 +24,8 @@ const tabs = [
 ];
 
 export function StaffToolsScreen({ navigation }: ScreenProps<"StaffTools">) {
+  const { account } = useLms();
+  const visibleTools = tools.filter((tool) => allowsAudience(tool.audience, account?.role));
   const logout = async () => {
     await signOut();
     navigation.reset({ index: 0, routes: [{ name: "Login" }] });
@@ -46,7 +50,7 @@ export function StaffToolsScreen({ navigation }: ScreenProps<"StaffTools">) {
 
         <Text style={styles.sectionTitle}>Class management</Text>
         <View style={styles.toolList}>
-          {tools.map((tool) => (
+          {visibleTools.map((tool) => (
             <Pressable
               key={tool.route}
               onPress={() => navigation.navigate(tool.route)}

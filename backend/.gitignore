@@ -67,6 +67,20 @@ storybook-static/
 # OS Files
 # ================================
 .DS_Store
-npm-debug.log
-.env
-node_modules/
+Thumbs.db
+desktop.ini
+
+# ================================
+# Editor Files
+# ================================
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ================================
+# Temporary Files
+# ================================
+*.tmp
+*.temp
+*.bak

@@ -2,6 +2,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const express = require("express");
+
+// This suite authenticates via demo headers, which are opt-in.
+process.env.ALLOW_DEMO_AUTH = "true";
+
 const roleMatrixRoutes = require("./routes/roleMatrix");
 
 function buildTestApp() {

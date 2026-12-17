@@ -1,10 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useContext, useState } from 'react';
 import { View } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 
 import { GuidedTourOverlay } from '@/features/onboarding/components/GuidedTourOverlay';
 import { setOnboardingCompleted } from '@/features/onboarding/utils/onboardingStorage';
-import { useApiClient } from '@/hooks/useApiClient';
-import { getSession } from '@/api/session';
 
 import { RoleSelectionScreen, type UserRole } from './RoleSelectionScreen';
 import { WelcomeCarouselScreen } from './WelcomeCarouselScreen';
@@ -18,7 +17,10 @@ type Step = 'carousel' | 'role' | 'tour';
 export function OnboardingFlowScreen({ onFinish }: Props) {
   const [step, setStep] = useState<Step>('carousel');
   const [selectedRole, setSelectedRole] = useState<UserRole | null>(null);
-  const client = useApiClient();
+  // App.tsx renders onboarding before the NavigationContainer, where
+  // useNavigation() throws. Read the context directly: it is undefined there,
+  // and onFinish handles that case.
+  const navigation = useContext(NavigationContext) as any;
 
   const handleCarouselComplete = useCallback(() => {
     setStep('role');
@@ -28,34 +30,28 @@ export function OnboardingFlowScreen({ onFinish }: Props) {
     setStep('role');
   }, []);
 
-  const handleRoleSelected = useCallback(
-    async (role: UserRole) => {
-      setSelectedRole(role);
-      try {
-        const session = getSession();
-        // Attempt to update user profile via PATCH /users/:id/profile
-        if (client && 'updateUserProfile' in client) {
-          await (client as any).updateUserProfile(session.userId, { role });
-        } else {
-          // Fallback: try direct API call pattern as specified
-          await fetch(`/api/users/${session.userId}/profile`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ role }),
-          });
-        }
-      } catch {
-        // Continue even if API call fails
-      }
-      setStep('tour');
-    },
-    [client]
-  );
+  // The selection only tailors the guided tour. Account roles are assigned by
+  // administrators on the server; clients must never set their own role.
+  const handleRoleSelected = useCallback((role: UserRole) => {
+    setSelectedRole(role);
+    setStep('tour');
+  }, []);
 
-  const handleTourDismiss = useCallback(async () => {
-    await setOnboardingCompleted();
-    onFinish();
-  }, [onFinish]);
+ const handleTourDismiss = useCallback(async () => {
+    try {
+      if (typeof setOnboardingCompleted === 'function') {
+        await setOnboardingCompleted();
+      }
+    } catch (e) {
+      console.warn('Failed to save onboarding state:', e);
+    }
+    if (typeof onFinish === 'function') {
+      onFinish();
+    } else if (navigation) {
+      const targetScreen = selectedRole === 'admin' ? 'AdminHome' : 'LearnerDashboard';
+      navigation.replace(targetScreen);
+    }
+  }, [onFinish, navigation, selectedRole]);
 
   return (
     <View style={{ flex: 1 }}>

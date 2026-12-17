@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { TOKEN_ALGORITHM, getTokenSecret } = require("../../config/authConfig");
 
 /** Strict authentication for external-provider credentials. Unlike local Forum
  * demo routes, this never falls back to a demo identity. */
@@ -7,13 +8,13 @@ module.exports = function requireStudioJwt(req, res, next) {
     if (!authorization.startsWith("Bearer ")) {
         return res.status(401).json({ success: false, message: "A valid login token is required" });
     }
+    const secret = getTokenSecret();
+    if (!secret) {
+        return res.status(503).json({ success: false, message: "Authentication is not configured on this server." });
+    }
     try {
-        // The normal login controller prefers ACCESS_TOKEN_SECRET. Studio must
-        // verify with the exact same secret or valid mobile logins are rejected.
-        const decoded = jwt.verify(
-            authorization.slice(7),
-            process.env.ACCESS_TOKEN_SECRET || process.env.JWT_SECRET || "fallback_secret"
-        );
+        // Same secret as /api/auth/login (see config/authConfig.js).
+        const decoded = jwt.verify(authorization.slice(7), secret, { algorithms: [TOKEN_ALGORITHM] });
         req.user = {
             id: String(decoded.id || decoded.userId || decoded.sub),
             name: decoded.name || decoded.email || "Participant",

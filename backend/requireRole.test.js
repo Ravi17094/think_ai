@@ -1,5 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+
+// These cases exercise demo-header auth, which is opt-in.
+process.env.ALLOW_DEMO_AUTH = "true";
+
 const requireRole = require("./middleware/requireRole");
 
 function responseRecorder() {

@@ -1,6 +1,11 @@
 import api from "./axios";
 
+// Staff-only: every enrollment (admin / instructor / TA pages).
 export const getEnrollments = () => api.get("/enrollments");
+
+// Learners: only the signed-in user's enrollments (ownership enforced by the
+// LMS API; the legacy /enrollments routes are staff-only).
+export const getMyEnrollments = () => api.get("/lms/enrollments");
 
 export const getEnrollmentById = (id) =>
   api.get(`/enrollments/${id}`);

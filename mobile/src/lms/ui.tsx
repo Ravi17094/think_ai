@@ -1,4 +1,5 @@
-import { useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type PropsWithChildren, type Ref } from "react";
+import type { ScrollViewInstance } from "react-native";
 import { NavigationContext } from "@react-navigation/native";
 import {
   ActivityIndicator,
@@ -12,12 +13,14 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AppButton } from "@/components/common/AppButton";
-import { AppIcon, screenIcon } from "@/components/common/AppIcon";
 import { palette } from "@/theme/tokens";
+import type { Palette } from "@/theme/tokens";
+import { useTheme } from "@/theme/ThemeProvider";
+import { useThemedStyles } from "@/theme/useThemedStyles";
 import { login } from "./api";
 import { useLms } from "./LmsProvider";
 import { isAdministrator } from "./access";
-export const styles = StyleSheet.create({
+export const createLmsStyles = (palette: Palette) => StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.background },
   // Keep initial content clear of the development host's floating header.
   content: { padding: 20, paddingTop: 116, gap: 16, paddingBottom: 48 },
@@ -64,10 +67,17 @@ export const styles = StyleSheet.create({
   loginCard: { padding: 20, gap: 14, borderRadius: 24, backgroundColor: palette.surface, borderWidth: 1, borderColor: palette.borderStrong },
   loginCardTitle: { color: palette.textPrimary, fontSize: 18, fontWeight: "700", marginBottom: 4 },
 });
+/** Dark fallback remains for non-component consumers; app components should use the hook. */
+export const styles = createLmsStyles(palette);
+export function useLmsStyles() {
+  return useThemedStyles(createLmsStyles);
+}
 export function Field({
   label,
   ...props
 }: React.ComponentProps<typeof TextInput> & { label: string }) {
+  const styles = useLmsStyles();
+  const { palette } = useTheme();
   return (
     <View style={{ gap: 6 }}>
       <Text style={styles.muted}>{label}</Text>
@@ -87,6 +97,7 @@ export function Message({
   text: string;
   error?: boolean;
 }) {
+  const styles = useLmsStyles();
   return (
     <Text
       accessibilityLiveRegion="polite"
@@ -97,6 +108,7 @@ export function Message({
   );
 }
 export function LoginForm() {
+  const styles = useLmsStyles();
   const [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [error, setError] = useState(""),
@@ -146,13 +158,15 @@ export function LoginForm() {
 export function Screen({
   title: _title,
   children,
-}: PropsWithChildren<{ title: string }>) {
-  const { session, ready, online, account } = useLms();
+  scrollRef: forwardedScrollRef,
+}: PropsWithChildren<{ title: string; scrollRef?: Ref<ScrollViewInstance> }>) {
+  const styles = useLmsStyles();
+  const { session, ready, online, syncStatus, account } = useLms();
   const admin = isAdministrator(account?.role);
   // React Native's installed ScrollView declaration is a function component,
   // so use the small imperative surface this screen needs rather than its
   // component type as the ref type.
-  const scrollRef = useRef<{ scrollTo: (options: { y: number; animated: boolean }) => void } | null>(null);
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
   const navigation = useContext(NavigationContext);
   const resetScroll = useCallback(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -180,7 +194,11 @@ export function Screen({
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <ScrollView
-          ref={scrollRef as never}
+          ref={(value) => {
+            scrollRef.current = value;
+            if (typeof forwardedScrollRef === "function") forwardedScrollRef(value);
+            else if (forwardedScrollRef) forwardedScrollRef.current = value;
+          }}
           keyboardShouldPersistTaps="handled"
           contentInsetAdjustmentBehavior="never"
           onContentSizeChange={() => {
@@ -203,6 +221,7 @@ export function Screen({
                   }
                 />
               ) : null}
+              {!admin ? <Message text={syncStatus} /> : null}
               {children}
             </>
           )}
@@ -212,6 +231,7 @@ export function Screen({
   );
 }
 export function Card({ children }: PropsWithChildren) {
+  const styles = useLmsStyles();
   return <View style={styles.card}>{children}</View>;
 }
 export function LoadState({

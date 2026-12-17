@@ -30,6 +30,8 @@ const darkPalette = {
   textSecondary: '#A8B0C8',
   textMuted: '#6F7897',
   textInverse: '#0B1020',
+  /** Text/icons drawn on a `brand` fill (primary buttons). #7C3AED: 5.7:1 */
+  textOnBrand: '#FFFFFF',
 
   overlay: 'rgba(11, 16, 32, 0.72)',
 } as const;
@@ -63,6 +65,8 @@ const lightPalette = {
   textSecondary: '#374151',
   textMuted: '#6B7280',
   textInverse: '#FFFFFF',
+  /** Text/icons drawn on a `brand` fill (primary buttons). #6D28D9: 7.1:1 */
+  textOnBrand: '#FFFFFF',
 
   overlay: 'rgba(17, 24, 39, 0.55)',
 } as const;

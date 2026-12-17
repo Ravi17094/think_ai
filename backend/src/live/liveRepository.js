@@ -33,13 +33,24 @@ function getSession(sessionId) {
 
 function listSessions() {
     return prisma.liveSession.findMany({
-        orderBy: [{ status: "asc" }, { scheduledAt: "asc" }, { createdAt: "desc" }],
+        orderBy: [{ scheduledAt: "asc" }, { createdAt: "asc" }],
         include: {
             attendees: { orderBy: { id: "asc" } },
-            messages: { orderBy: { id: "asc" } },
-            polls: { orderBy: { id: "asc" }, include: { options: { orderBy: { id: "asc" } }, votes: true } },
-            breakouts: { orderBy: { id: "asc" }, include: { members: { orderBy: { id: "asc" } } } }
-        }
+            polls: { orderBy: { id: "asc" }, include: { options: true, votes: true } },
+        },
+    });
+}
+
+function createSession(data) {
+    return prisma.liveSession.create({
+        data: {
+            id: data.id,
+            title: data.title,
+            hostId: data.hostId,
+            status: data.status || "scheduled",
+            ...(data.scheduledAt ? { scheduledAt: data.scheduledAt } : {}),
+            ...(data.startedAt ? { startedAt: data.startedAt } : {}),
+        },
     });
 }
 
@@ -131,6 +142,12 @@ function listMessages(sessionId) {
     return prisma.liveMessage.findMany({
         where: { sessionId, deleted: false },
         orderBy: { id: "asc" }
+    });
+}
+
+function getMessage(sessionId, messageId) {
+    return prisma.liveMessage.findFirst({
+        where: { sessionId, id: messageId }
     });
 }
 
@@ -260,6 +277,7 @@ function leaveBreakoutRoom(roomId, userId) {
 module.exports = {
     getSession,
     listSessions,
+    createSession,
     upsertSession,
     updateSessionStatus,
     getAttendee,
@@ -268,6 +286,7 @@ module.exports = {
     markAttendeeOffline,
     createMessage,
     listMessages,
+    getMessage,
     softDeleteMessage,
     createPoll,
     getPoll,

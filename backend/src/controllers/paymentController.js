@@ -26,13 +26,37 @@ function rawBodyOf(req, fallback) {
     return fallback;
 }
 
-function handleStripeWebhook(req, res) {
-    const signature = req.headers["stripe-signature"] || req.headers["x-stripe-signature"] || "";
+/**
+ * Rejects the webhook unless it carries a valid signature. Returns true when
+ * a response has already been sent. Unsigned requests are always rejected.
+ */
+function rejectUnverifiedWebhook(req, res, signature, {
+    getSecret = paymentWebhookService.getWebhookSecret,
+    verify = paymentWebhookService.verifySignature,
+} = {}) {
+    if (!getSecret()) {
+        res.status(503).json({
+            success: false,
+            code: "PAYMENT_WEBHOOK_NOT_CONFIGURED",
+            message: "Payment webhooks are not configured on this server."
+        });
+        return true;
+    }
+
     const raw = rawBodyOf(req, JSON.stringify(req.body || {}));
 
-    if (signature && !paymentWebhookService.verifySignature(raw, signature)) {
-        return res.status(400).json({ success: false, message: "Invalid webhook signature" });
+    if (!signature || !verify(raw, signature)) {
+        res.status(400).json({ success: false, message: "Invalid webhook signature" });
+        return true;
     }
+
+    return false;
+}
+
+function handleStripeWebhook(req, res) {
+    const signature = req.headers["stripe-signature"] || req.headers["x-stripe-signature"] || "";
+
+    if (rejectUnverifiedWebhook(req, res, signature)) return;
 
     const result = paymentWebhookService.processStripeWebhook(req.body);
     // Webhooks must always be acknowledged (200) once the event is understood;
@@ -42,11 +66,12 @@ function handleStripeWebhook(req, res) {
 
 function handleRazorpayWebhook(req, res) {
     const signature = req.headers["x-razorpay-signature"] || "";
-    const raw = rawBodyOf(req, JSON.stringify(req.body || {}));
 
-    if (signature && !paymentWebhookService.verifySignature(raw, signature)) {
-        return res.status(400).json({ success: false, message: "Invalid webhook signature" });
-    }
+    // Razorpay signs with a plain hex HMAC of the raw body, not Stripe's v1= format.
+    if (rejectUnverifiedWebhook(req, res, signature, {
+        getSecret: paymentWebhookService.getRazorpayWebhookSecret,
+        verify: paymentWebhookService.verifyRazorpaySignature,
+    })) return;
 
     const result = paymentWebhookService.processRazorpayWebhook(req.body);
     return res.status(200).json({ received: true, ...result });
@@ -172,10 +197,9 @@ function generateReceipt(req, res) {
     });
 }
 
-module.exports = { validateDiscount, generateReceipt };
 const crypto = require('crypto');
 
-exports.createIntent = async (req, res, next) => {
+const createIntent = async (req, res, next) => {
   try {
     const { amount, currency } = req.body;
     
@@ -197,7 +221,7 @@ exports.createIntent = async (req, res, next) => {
   }
 };
 
-exports.handleWebhook = async (req, res, next) => {
+const handleWebhook = async (req, res, next) => {
   try {
     const event = req.body;
 
@@ -212,11 +236,17 @@ exports.handleWebhook = async (req, res, next) => {
     next(error);
   }
 };
+// One export object: an earlier `module.exports = {...}` plus `exports.x = ...`
+// left createIntent undefined, and router.post("/intents") crashed app startup.
 module.exports = {
+    createIntent,
+    handleWebhook,
     validateDiscount,
     generateReceipt,
     getPaymentStatus,
     handleStripeWebhook,
     handleRazorpayWebhook,
     confirmPayment,
+    createIntent,
+    handleWebhook,
 };

@@ -1,13 +1,15 @@
 const jwt = require("jsonwebtoken");
 const service = require("./liveService");
+const { TOKEN_ALGORITHM, getTokenSecret, isDemoAuthEnabled } = require("../../config/authConfig");
 
 function authenticateStudioSocket(socket, next) {
     const token = socket.handshake.auth?.token || socket.handshake.headers?.authorization;
     const demoRole = socket.handshake.auth?.demoRole || socket.handshake.query?.demoRole;
 
     try {
-        if (token) {
-            const decoded = jwt.verify(String(token).replace("Bearer ", ""), process.env.JWT_SECRET || "fallback_secret");
+        const secret = getTokenSecret();
+        if (token && secret) {
+            const decoded = jwt.verify(String(token).replace("Bearer ", ""), secret, { algorithms: [TOKEN_ALGORITHM] });
             socket.user = {
                 id: String(decoded.id || decoded.userId),
                 role: decoded.role || "LEARNER",
@@ -16,9 +18,8 @@ function authenticateStudioSocket(socket, next) {
             return next();
         }
 
-        // Demo identity is limited to non-production local development. A
-        // deployed Studio always requires a real JWT.
-        if (process.env.NODE_ENV !== "production" && demoRole) {
+        // Demo identity only when ALLOW_DEMO_AUTH=true (never in production).
+        if (isDemoAuthEnabled() && demoRole) {
             socket.user = {
                 id: String(socket.handshake.auth?.demoUserId || `demo-${socket.id}`),
                 role: demoRole,

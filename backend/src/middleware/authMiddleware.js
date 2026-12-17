@@ -8,6 +8,7 @@
 
 const User = require("../models/User");
 const jwt = require("jsonwebtoken");
+const { TOKEN_ALGORITHM, getTokenSecret } = require("../../config/authConfig");
 
 const DEFAULT_USER_ID = "u1";
 
@@ -20,9 +21,10 @@ function resolveUserId(req) {
 
 function attachUser(req, _res, next) {
     const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith("Bearer ")) {
+    const secret = getTokenSecret();
+    if (secret && authHeader && authHeader.startsWith("Bearer ")) {
         try {
-            const decoded = jwt.verify(authHeader.slice(7), process.env.JWT_SECRET);
+            const decoded = jwt.verify(authHeader.slice(7), secret, { algorithms: [TOKEN_ALGORITHM] });
             req.user = {
                 id: String(decoded.id || decoded.userId || decoded.sub || DEFAULT_USER_ID),
                 name: decoded.name || decoded.email || "Signed-in user",

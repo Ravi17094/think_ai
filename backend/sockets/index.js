@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { TOKEN_ALGORITHM, getTokenSecret, isDemoAuthEnabled } = require("../config/authConfig");
 
 const EVENTS = require("./events");
 const sessionManager = require("./sessionManager");
@@ -59,15 +60,18 @@ module.exports = function (io) {
                 socket.handshake.auth?.token ||
                 socket.handshake.headers?.authorization;
 
-            const demoRole =
-                socket.handshake.headers?.["x-demo-role"] ||
-                socket.handshake.query?.["x-demo-role"];
+            // Demo identity headers only when ALLOW_DEMO_AUTH=true.
+            const demoRole = isDemoAuthEnabled()
+                ? socket.handshake.headers?.["x-demo-role"] ||
+                  socket.handshake.query?.["x-demo-role"]
+                : undefined;
 
             if (token) {
 
                 const decoded = jwt.verify(
-                    token.replace("Bearer ", ""),
-                    process.env.JWT_SECRET
+                    String(token).replace("Bearer ", ""),
+                    getTokenSecret(),
+                    { algorithms: [TOKEN_ALGORITHM] }
                 );
 
                 socket.user = {

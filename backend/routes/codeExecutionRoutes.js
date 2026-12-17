@@ -4,7 +4,9 @@ const router = express.Router();
 
 const {
     executeCode,
-    gradingCallback
+    submitCode,
+    gradingCallback,
+    practiceRun
 } = require("../controllers/codeExecutionController");
 
 const {
@@ -81,16 +83,7 @@ router.post("/practice-run", ...learnerOnly, executeCode);
  *         description: Judge0 is not configured
  */
 router.post(
-    "/execute",
-    ...learnerOnly,
-    requireOwnedCodeAttempt({ publicTestCase: true }),
-    redactLearnerAnswers,
-    validateCodeExecution,
-    executeCode
-);
-
-router.post(
-    "/run",
+    ["/execute", "/run"],
     ...learnerOnly,
     requireOwnedCodeAttempt({ publicTestCase: true }),
     redactLearnerAnswers,

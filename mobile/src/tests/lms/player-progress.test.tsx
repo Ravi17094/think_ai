@@ -3,6 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CoursePlayerScreen } from "@/lms/screens/CoursePlayerScreen";
 import { lmsApi } from "@/lms/api";
 import { acknowledgeProgress, loadQueue, storageKey } from "@/lms/storage";
+import { flushAllPendingWork } from "@/tests/helpers";
 import { AppState } from "react-native";
 const mockSync = jest.fn(async () => {});
 let mockVersions = {};
@@ -82,7 +83,8 @@ test("offline completion stays queued and lesson selection highlights the next l
   expect(mockSync).not.toHaveBeenCalled();
   expect(await loadQueue("1")).toHaveLength(1);
   fireEvent.press(screen.getByText("Second"));
-  await waitFor(() => expect(screen.getByText("▶ Second")).toBeTruthy());
+  await flushAllPendingWork();
+  expect(screen.getByText("▶ Second")).toBeTruthy();
 });
 
 test("a sync response does not enqueue another save and backgrounding uses the latest version", async () => {
@@ -95,6 +97,7 @@ test("a sync response does not enqueue another save and backgrounding uses the l
   const version = "2026-10-27T13:00:00Z";
   mockVersions = { "2:1": { enrollmentId: 2, lessonId: 1, watchedSeconds: 15, updatedAt: version } };
   await act(async () => { screen.rerender(view()); });
+  await flushAllPendingWork();
   expect(await loadQueue("1")).toEqual([]);
   const listener = (AppState.addEventListener as jest.Mock).mock.calls.filter(([name]) => name === "change").at(-1)![1];
   await act(async () => { listener("background"); });
@@ -109,9 +112,10 @@ test("switching lessons and unmounting still saves each lesson's unsaved positio
   await act(async () => { mockPlayback({ isLoaded: true, positionMillis: 7000, isPlaying: true }); });
   expect(await loadQueue("1")).toEqual([]);
   fireEvent.press(screen.getByText("Second"));
-  await waitFor(() => expect(screen.getByText("▶ Second")).toBeTruthy());
+  await flushAllPendingWork();
+  expect(screen.getByText("▶ Second")).toBeTruthy();
   expect((await loadQueue("1"))[0]).toMatchObject({ lessonId: 1, watchedSeconds: 7 });
-  await act(async () => { mockPlayback({ isLoaded: true, positionMillis: 9000, isPlaying: true }); });
+  await act(async () => { mockTimeUpdate?.({ currentTime: 9 }); });
   await act(async () => { screen.unmount(); });
   expect(await loadQueue("1")).toEqual(expect.arrayContaining([
     expect.objectContaining({ lessonId: 1, watchedSeconds: 7 }),

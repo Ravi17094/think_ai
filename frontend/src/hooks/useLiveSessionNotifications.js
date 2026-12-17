@@ -33,7 +33,8 @@ export const LIVE_SESSION_TYPES = {
   END: 'live-end',
 };
 
-const SOCKET_URL = 'http://localhost:5000';
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL?.trim() ||
+  (typeof window === 'undefined' ? 'http://localhost:5000' : window.location.origin);
 
 /**
  * Pure mapper: live-session socket payload -> Redux toast shape.

@@ -1,4 +1,6 @@
+const { broadcastSessionStarted, broadcastSessionEnded } = require("../services/liveSessionNotificationService");
 const NodeCache = require("node-cache");
+const jwt = require("jsonwebtoken");
 const sessionCache = new NodeCache({ stdTTL: 300});
 
 // Local mock data store (No database)
@@ -257,8 +259,16 @@ const getJoinToken = async (req, res) => {
             });
         }
 
-        // Generate a time-limited token payload block for room verification (1 hour expiry)
-        // Uses a fallback token generation pattern matching your auth token controller setup
+        // Jitsi room tokens use their own secret, never the user-auth secret.
+        const jitsiSecret = process.env.JITSI_JWT_SECRET;
+        if (!jitsiSecret) {
+            return res.status(503).json({
+                success: false,
+                error: "Live session tokens are not configured (JITSI_JWT_SECRET missing)."
+            });
+        }
+
+        // Time-limited (1 hour) room verification token
         const jitsiToken = jwt.sign(
             {
                 context: {
@@ -273,7 +283,7 @@ const getJoinToken = async (req, res) => {
                 iss: "think_ai",
                 room: session.roomName
             },
-            process.env.JWT_SECRET || 'fallback_secret',
+            jitsiSecret,
             { expiresIn: '1h' }
         );
 
@@ -291,6 +301,27 @@ const getJoinToken = async (req, res) => {
         });
     }
 };
+// POST /api/v1/sessions/broadcast accepts { sessionId, event }.
+function broadcastSessionEvent(req, res) {
+    const { sessionId, event } = req.body || {};
+    if ((typeof sessionId !== "string" && !Number.isSafeInteger(sessionId)) ||
+        !String(sessionId).trim() || !["session:started", "session:ended"].includes(event)) {
+        return res.status(400).json({ error: "Provide a sessionId and a session:started or session:ended event." });
+    }
+    const session = sessions.find(item => String(item.id) === String(sessionId));
+    if (!session) {
+        return res.status(404).json({ error: "Session not found." });
+    }
+    const io = req.app.get("io");
+    if (!io?.sockets?.sockets) {
+        return res.status(503).json({ success: false, code: "LIVE_BROADCAST_UNAVAILABLE",
+            message: "The live notification server is unavailable." });
+    }
+    const notify = event === "session:started" ? broadcastSessionStarted : broadcastSessionEnded;
+    const recipients = notify(io, session);
+    return res.status(200).json({ success: true, notifiedUsers: new Set(recipients).size });
+}
+
 // Export all the middleware handlers globally
 module.exports = {
     createSession,
@@ -300,5 +331,6 @@ module.exports = {
     getSessionById,
     updateSession,
     deleteSession,
-    saveRecordingCallback
+    saveRecordingCallback,
+    broadcastSessionEvent
 };
