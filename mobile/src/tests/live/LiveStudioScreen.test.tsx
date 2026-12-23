@@ -8,6 +8,7 @@ import {
   joinBreakoutRoom,
   leaveBreakoutRoom,
   listLiveSessions,
+  setLiveChatDisabled,
 } from '@/api/liveStudioApi';
 import { LiveStudioScreen } from '@/screens/staff/LiveStudioScreen';
 import { flushAllPendingWork, renderScreen } from '@/tests/helpers';
@@ -30,6 +31,7 @@ jest.mock('@/api/liveStudioApi', () => ({
   joinBreakoutRoom: jest.fn(),
   leaveBreakoutRoom: jest.fn(),
   voteLivePoll: jest.fn(),
+  setLiveChatDisabled: jest.fn(),
   getJitsiCredentials: jest.fn(),
 }));
 
@@ -64,6 +66,17 @@ beforeEach(() => {
   messagesMock.mockResolvedValue([]);
   roomsMock.mockResolvedValue([]);
 });
+
+test('host can disable Live Studio chat and the composer stops accepting messages', async () => {
+  (setLiveChatDisabled as jest.Mock).mockResolvedValue({ ...session, chatDisabled: true });
+  const view = renderScreen(LiveStudioScreen, { name: 'LiveStudio', params: { sessionId: 'session-a' } });
+  await flushAllPendingWork();
+  fireEvent.press(view.getByText('Disable Live Studio chat'));
+  await flushAllPendingWork();
+  expect(setLiveChatDisabled).toHaveBeenCalledWith('session-a', true);
+  expect(view.getByText('Enable Live Studio chat')).toBeTruthy();
+  expect(view.getByPlaceholderText('Send message').props.editable).toBe(false);
+}, 90000);
 
 test('shows server sessions and joins the selected class instead of a fixed demo id', async () => {
   const view = renderScreen(LiveStudioScreen, { name: 'LiveStudio' });

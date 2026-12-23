@@ -91,6 +91,11 @@ async function updateSessionStatus(sessionId, status, scheduledAt) {
     return findSessionWithRelations(sessionId);
 }
 
+async function updateChatDisabled(sessionId, chatDisabled) {
+    await prisma.liveSession.update({ where: { id: sessionId }, data: { chatDisabled } });
+    return getSession(sessionId);
+}
+
 function getAttendee(sessionId, userId) {
     return prisma.liveAttendee.findUnique({
         where: { sessionId_userId: { sessionId, userId } }
@@ -139,13 +144,18 @@ function markAttendeeOffline(sessionId, userId) {
 }
 
 function createMessage(sessionId, message) {
-    return prisma.liveMessage.create({
-        data: {
-            sessionId,
-            userId: message.userId,
-            userName: message.userName,
-            text: message.text
+    return prisma.$transaction(async (tx) => {
+        // Serialize sends with changes to the session's chat-access setting.
+        const rows = await tx.$queryRaw`SELECT "chatDisabled" FROM "LiveSession" WHERE "id" = ${sessionId} FOR UPDATE`;
+        if (!rows.length) {
+            const error = new Error('Live session not found'); error.code = 'NOT_FOUND'; throw error;
         }
+        if (rows[0].chatDisabled) {
+            const error = new Error('Live Studio chat is disabled for this session'); error.code = 'FORBIDDEN'; throw error;
+        }
+        return tx.liveMessage.create({
+            data: { sessionId, userId: message.userId, userName: message.userName, text: message.text }
+        });
     });
 }
 
@@ -286,6 +296,7 @@ function leaveBreakoutRoom(roomId, userId) {
 }
 
 module.exports = {
+    updateChatDisabled,
     getSession,
     listSessions,
     createSession,

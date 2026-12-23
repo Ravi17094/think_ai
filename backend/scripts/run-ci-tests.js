@@ -11,6 +11,7 @@ const files = [
   'sessionsJ8.test.js', 'coursesJ9.test.js', 'enrollmentsJ10.test.js',
   'assessmentsJ11.test.js', 'paymentsJ12.test.js', 'notificationsJ13.test.js',
   'forumJ14.test.js', 'usersJ17.test.js', 'analyticsJ20.test.js', 'healthJ23.test.js',
+  'liveStudioService.test.js', 'liveControllerPermissions.test.js', 'liveChatRepository.test.js',
 ];
 
 for (const file of files) {

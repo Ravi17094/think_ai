@@ -44,6 +44,7 @@ function serializeSession(session) {
         title: session.title,
         hostId: session.hostId,
         status: session.status,
+        chatDisabled: Boolean(session.chatDisabled),
         scheduledAt: session.scheduledAt ? session.scheduledAt.toISOString() : null,
         durationMinutes: session.durationMinutes ?? null,
         participantCount: Array.isArray(session.participants) ? session.participants.length : 0,
@@ -263,8 +264,31 @@ function sendMessage(sessionId, user, text) {
     const userId = String((user && user.id) || "guest");
     const userName = (user && user.name) || "Guest";
     return requireSession(id)
-        .then(() => repository.createMessage(id, { userId, userName, text: cleanText }))
+        .then((session) => {
+            if (session.chatDisabled) {
+                const error = new Error("Live Studio chat is disabled for this session");
+                error.code = "FORBIDDEN";
+                throw error;
+            }
+            return repository.createMessage(id, { userId, userName, text: cleanText });
+        })
         .then(serializeMessage);
+}
+
+async function setChatDisabled(sessionId, user, chatDisabled) {
+    const session = await requireSession(sessionId);
+    const role = String(user?.role || '').toUpperCase();
+    if (String(user?.id || '') !== String(session.hostId) && !['ADMIN', 'SUPERADMIN'].includes(role)) {
+        const error = new Error('Only the host or an admin can change chat access');
+        error.code = 'FORBIDDEN';
+        throw error;
+    }
+    if (typeof chatDisabled !== 'boolean') {
+        const error = new Error('chatDisabled must be a boolean');
+        error.code = 'VALIDATION';
+        throw error;
+    }
+    return serializeSession(await repository.updateChatDisabled(session.id, chatDisabled));
 }
 
 function deleteMessage(sessionId, user, messageId) {
@@ -377,6 +401,7 @@ function leaveBreakoutRoom(roomId, user) {
 }
 
 module.exports = {
+    setChatDisabled,
     serializeSession,
     serializePoll,
     getSession,

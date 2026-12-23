@@ -791,6 +791,7 @@ model LiveSession {
   title     String
   hostId    String
   status    String   @default("live")
+  chatDisabled Boolean @default(false)
   scheduledAt DateTime?
   startedAt DateTime @default(now())
   // J8: session lifecycle and Jibri recording

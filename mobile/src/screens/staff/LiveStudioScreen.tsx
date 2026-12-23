@@ -19,6 +19,7 @@ import {
   leaveBreakoutRoom,
   listLiveSessions,
   sendLiveMessage,
+  setLiveChatDisabled,
   updateLiveSessionStatus,
   voteLivePoll,
 } from '@/api/liveStudioApi';
@@ -73,6 +74,7 @@ export function LiveStudioScreen({ route }: ScreenProps<'LiveStudio'>) {
   const [participants, setParticipants] = useState('');
   const [creating, setCreating] = useState(false);
   const [sending, setSending] = useState(false);
+  const [changingChat, setChangingChat] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [videoOpen, setVideoOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -135,7 +137,7 @@ export function LiveStudioScreen({ route }: ScreenProps<'LiveStudio'>) {
         getLiveMessages(target),
         getBreakoutRooms(target),
       ]);
-      const flushed = await flushLiveChat(target);
+      const flushed = joined.chatDisabled ? 0 : await flushLiveChat(target);
       if (activeSession.current !== target) return;
       setSession(joined);
       setMessages(nextMessages);
@@ -198,7 +200,7 @@ export function LiveStudioScreen({ route }: ScreenProps<'LiveStudio'>) {
 
   const send = async () => {
     const text = message.trim();
-    if (!text || !selectedId) return;
+    if (!text || !selectedId || session?.chatDisabled) return;
     setSending(true);
     try {
       const created = await sendLiveMessage(selectedId, text);
@@ -217,6 +219,18 @@ export function LiveStudioScreen({ route }: ScreenProps<'LiveStudio'>) {
     } finally {
       setSending(false);
     }
+  };
+
+  const toggleChatAccess = async () => {
+    if (!session || !selectedId || changingChat) return;
+    const target = selectedId;
+    setChangingChat(true);
+    try {
+      const updated = await setLiveChatDisabled(target, !session.chatDisabled);
+      if (activeSession.current === target) { setSession(updated); setError(null); }
+    } catch (caught) {
+      if (activeSession.current === target) setError(describeError(caught, 'Could not change chat access.'));
+    } finally { setChangingChat(false); }
   };
 
   const makeRoom = async () => {
@@ -537,6 +551,12 @@ export function LiveStudioScreen({ route }: ScreenProps<'LiveStudio'>) {
         </Section>
 
         <Section title="Chat">
+          <Text style={styles.muted}>{session.chatDisabled ? 'Live Studio chat is disabled.' : 'Live Studio chat is enabled.'} This does not change the video room chat.</Text>
+          {(String(session.hostId) === String(account?.id) || ['ADMIN', 'SUPERADMIN'].includes(String(account?.role || '').toUpperCase())) ? (
+            <Pressable accessibilityRole="button" disabled={changingChat} onPress={() => void toggleChatAccess()} style={styles.secondary}>
+              <Text style={styles.secondaryText}>{changingChat ? 'Updating…' : session.chatDisabled ? 'Enable Live Studio chat' : 'Disable Live Studio chat'}</Text>
+            </Pressable>
+          ) : null}
           <View style={styles.chat}>
             {messages.slice(-8).map((item) => (
               <View key={item.id} style={styles.message}>
@@ -555,8 +575,9 @@ export function LiveStudioScreen({ route }: ScreenProps<'LiveStudio'>) {
               placeholder="Send message"
               placeholderTextColor={palette.textMuted}
               style={styles.input}
+              editable={!session.chatDisabled}
             />
-            <Pressable onPress={() => void send()} disabled={sending} style={styles.button}>
+            <Pressable onPress={() => void send()} disabled={sending || session.chatDisabled} style={styles.button}>
               <Text style={styles.buttonText}>{sending ? '…' : 'Send'}</Text>
             </Pressable>
           </View>

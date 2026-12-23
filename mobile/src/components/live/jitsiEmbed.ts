@@ -19,7 +19,7 @@ export function buildJitsiEmbed(credentials: JitsiCredentials): { html: string; 
   const origin = jitsiOrigin(credentials.domain);
   const domain = new URL(origin).host;
   const options = scriptValue({ roomName: credentials.room, jwt: credentials.token });
-  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /><style>html,body{height:100%;width:100%;margin:0;background:#050814}body{display:flex;flex-direction:column}#meeting{flex:1;min-height:0;width:100%}iframe{border:0}.layouts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;color:white;font:14px sans-serif}.layouts button,.breakouts button{border:1px solid #a78bfa;background:#251d42;color:white;border-radius:8px;padding:6px 10px}.breakouts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;color:white;font:14px sans-serif}.breakouts input{min-width:110px;max-width:170px;padding:6px;border-radius:6px;border:1px solid #a78bfa}#rooms{display:flex;flex-wrap:wrap;gap:6px}#video-participants{max-height:120px;overflow:auto;min-width:180px}#video-participants>div{display:flex;align-items:center;gap:8px;padding:4px}#video-participants button{border:1px solid #a78bfa;background:#251d42;color:white;border-radius:8px;padding:6px 10px}</style></head><body><div class="layouts" role="group" aria-label="Video layout"><span>Layout</span><button id="layout-1" type="button">Focus</button><button id="layout-4" type="button">4 tiles</button><button id="layout-9" type="button">9 tiles</button></div><div class="layouts" role="group" aria-label="Video controls"><button id="toggle-mic" type="button">Microphone</button><button id="toggle-camera" type="button">Camera</button><button id="toggle-share" type="button">Share screen</button><button id="toggle-participants" type="button">Participants</button><button id="raise-hand" type="button">Raise or lower hand</button><span id="moderator-toolbar" hidden><button id="mute-everyone" type="button">Mute everyone</button></span></div><div class="breakouts" role="group" aria-label="Video breakout rooms"><span>Video rooms</span><span id="rooms">No video breakout rooms</span><button id="main-room" type="button">Main room</button><span id="moderator-controls" hidden><input id="room-name" aria-label="Video breakout room name" maxlength="80" placeholder="Room name"><button id="create-room" type="button">Create video room</button></span><span id="room-status" aria-live="polite"></span></div><div class="layouts" role="region" aria-label="Video participants"><strong>Video participants</strong><div id="video-participants" aria-live="polite">No video participants yet.</div></div><div id="meeting"></div><script src="${origin}/external_api.js"></script><script>
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" /><style>html,body{height:100%;width:100%;margin:0;background:#050814}body{display:flex;flex-direction:column}#meeting{flex:1;min-height:0;width:100%}iframe{border:0}.layouts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;color:white;font:14px sans-serif}.layouts button,.breakouts button{border:1px solid #a78bfa;background:#251d42;color:white;border-radius:8px;padding:6px 10px}.breakouts{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;color:white;font:14px sans-serif}.breakouts input{min-width:110px;max-width:170px;padding:6px;border-radius:6px;border:1px solid #a78bfa}#rooms{display:flex;flex-wrap:wrap;gap:6px}#video-participants{max-height:120px;overflow:auto;min-width:180px}#video-participants>div{display:flex;align-items:center;gap:8px;padding:4px}#video-participants button{border:1px solid #a78bfa;background:#251d42;color:white;border-radius:8px;padding:6px 10px}</style></head><body><div class="layouts" role="group" aria-label="Video layout"><span>Layout</span><button id="layout-1" type="button">Focus</button><button id="layout-4" type="button">4 tiles</button><button id="layout-9" type="button">9 tiles</button></div><div class="layouts" role="group" aria-label="Video controls"><button id="toggle-mic" type="button">Microphone</button><button id="toggle-camera" type="button">Camera</button><button id="toggle-share" type="button">Share screen</button><button id="toggle-participants" type="button">Participants</button><button id="raise-hand" type="button">Raise or lower hand</button><span id="moderator-toolbar" hidden><button id="mute-everyone" type="button">Mute everyone</button><button id="start-recording" type="button">Start recording</button><button id="stop-recording" type="button">Stop recording</button><button id="stop-spotlight" type="button">Stop spotlight</button><span id="spotlight-status" aria-live="polite"></span><span id="recording-status" aria-live="polite"></span></span></div><div class="breakouts" role="group" aria-label="Video breakout rooms"><span>Video rooms</span><span id="rooms">No video breakout rooms</span><button id="main-room" type="button">Main room</button><span id="moderator-controls" hidden><input id="room-name" aria-label="Video breakout room name" maxlength="80" placeholder="Room name"><button id="create-room" type="button">Create video room</button></span><span id="room-status" aria-live="polite"></span></div><div class="layouts" role="region" aria-label="Video participants"><strong>Video participants</strong><div id="video-participants" aria-live="polite">No video participants yet.</div></div><div id="meeting"></div><script src="${origin}/external_api.js"></script><script>
     (function () {
       function notify(type) { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({type:type})); else window.parent.postMessage({source:'thinkz-jitsi',type:type}, '*'); }
       if (typeof JitsiMeetExternalAPI !== 'function') { notify('load-error'); return; }
@@ -41,6 +41,23 @@ export function buildJitsiEmbed(credentials: JitsiCredentials): { html: string; 
       });
       let participantsOpen = false;
       let isModerator = false;
+      const startRecording = document.getElementById('start-recording');
+      const stopRecording = document.getElementById('stop-recording');
+      const recordingStatus = document.getElementById('recording-status');
+      startRecording.addEventListener('click', function () {
+        if (!isModerator || !window.confirm('Start recording this meeting? Make sure participants have been informed.')) return;
+        api.executeCommand('startRecording', { mode: 'file' });
+        recordingStatus.textContent = 'Recording requested; waiting for the video service.';
+      });
+      stopRecording.addEventListener('click', function () {
+        if (!isModerator) return;
+        api.executeCommand('stopRecording', 'file');
+        recordingStatus.textContent = 'Stop requested; waiting for the video service.';
+      });
+      api.addListener('recordingStatusChanged', function (event) {
+        if (!event || event.mode !== 'file') return;
+        recordingStatus.textContent = event.error ? 'Recording failed. Check the video service.' : (event.on ? 'Recording is active.' : 'Recording is stopped.');
+      });
       let localParticipantId = null;
       let rosterVersion = 0;
       let conferenceEpoch = 0;
@@ -64,7 +81,15 @@ export function buildJitsiEmbed(credentials: JitsiCredentials): { html: string; 
             remove.addEventListener('click', function () {
               if (isModerator && participants.has(id) && id !== localParticipantId && window.confirm('Remove ' + String(person.name || 'this participant') + ' from the video meeting?')) api.executeCommand('kickParticipant', id);
             });
-            row.appendChild(mute); row.appendChild(remove);
+            const spotlight = document.createElement('button'); spotlight.type = 'button'; spotlight.textContent = 'Spotlight';
+            spotlight.setAttribute('aria-label', 'Spotlight ' + String(person.name || 'participant'));
+            spotlight.addEventListener('click', function () {
+              if (!isModerator || !participants.has(id)) return;
+              api.executeCommand('pinParticipant', id);
+              api.executeCommand('setFollowMe', true);
+              document.getElementById('spotlight-status').textContent = 'Spotlight requested; participants follow the moderator view when supported.';
+            });
+            row.appendChild(mute); row.appendChild(remove); row.appendChild(spotlight);
           }
           list.appendChild(row);
         });
@@ -90,6 +115,7 @@ export function buildJitsiEmbed(credentials: JitsiCredentials): { html: string; 
       });
       api.addListener('videoConferenceLeft', function () {
         conferenceEpoch++; localParticipantId = null; isModerator = false; participants.clear(); participantChanges.clear(); rosterVersion++;
+        recordingStatus.textContent = '';
         document.getElementById('moderator-controls').hidden = true;
         document.getElementById('moderator-toolbar').hidden = true;
         renderParticipants();
@@ -100,6 +126,12 @@ export function buildJitsiEmbed(credentials: JitsiCredentials): { html: string; 
       });
       api.addListener('participantsPaneToggled', function (event) { if (event && typeof event.open === 'boolean') participantsOpen = event.open; });
       document.getElementById('mute-everyone').addEventListener('click', function () { if (isModerator) api.executeCommand('muteEveryone', 'audio'); });
+      document.getElementById('stop-spotlight').addEventListener('click', function () {
+        if (!isModerator) return;
+        api.executeCommand('setFollowMe', false);
+        api.executeCommand('pinParticipant', null);
+        document.getElementById('spotlight-status').textContent = 'Spotlight removal requested.';
+      });
       document.getElementById('main-room').addEventListener('click', function () {
         api.executeCommand('joinBreakoutRoom');
       });

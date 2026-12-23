@@ -144,6 +144,17 @@ function getMessages(req, res) {
         .catch((error) => handleError(res, error, "Failed to load messages"));
 }
 
+async function setChatDisabled(req, res) {
+    try {
+        const session = await service.setChatDisabled(req.params.id, req.user, req.body?.chatDisabled);
+        const io = req.app && req.app.get('io');
+        if (io) io.of('/studio').to(req.params.id).emit('session:state', session);
+        return res.status(200).json({ success: true, data: session });
+    } catch (error) {
+        return handleError(res, error, 'Failed to update chat access');
+    }
+}
+
 function sendMessage(req, res) {
     return service
         .sendMessage(req.params.id, req.user, req.body && req.body.text)
@@ -221,6 +232,7 @@ function leaveBreakoutRoom(req, res) {
 }
 
 module.exports = {
+    setChatDisabled,
     getSession,
     listSessions,
     createSession,

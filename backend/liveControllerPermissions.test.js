@@ -101,3 +101,21 @@ test("posting a chat message broadcasts it to the session", async () => {
         assert.deepEqual(emitted, [{ namespace: "/studio", room: "s1", event: "chat:new", data: message }]);
     } finally { service.sendMessage = original; }
 });
+
+test("chat-access changes broadcast the session and preserve authorization errors", async () => {
+    const original = service.setChatDisabled;
+    const emitted = [];
+    const req = request("Instructor", { chatDisabled: true });
+    req.app.get = () => ({ of: namespace => ({ to: room => ({ emit: (event, data) => emitted.push({ namespace, room, event, data }) }) }) });
+    try {
+        service.setChatDisabled = async () => ({ id: 's1', chatDisabled: true });
+        const res = response();
+        await controller.setChatDisabled(req, res);
+        assert.equal(res.statusCode, 200);
+        assert.deepEqual(emitted, [{ namespace: '/studio', room: 's1', event: 'session:state', data: { id: 's1', chatDisabled: true } }]);
+        service.setChatDisabled = async () => { const error = new Error('Forbidden'); error.code = 'FORBIDDEN'; throw error; };
+        const denied = response();
+        await controller.setChatDisabled(req, denied);
+        assert.equal(denied.statusCode, 403);
+    } finally { service.setChatDisabled = original; }
+});
