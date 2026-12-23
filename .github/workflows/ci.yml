@@ -145,6 +145,7 @@ jobs:
         run: npm run test:copilot
 
       - name: Staging Copilot health & endpoint check
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           STAGING_URL: ${{ vars.STAGING_API_URL }}
         run: |
@@ -152,12 +153,21 @@ jobs:
             echo "ERROR: Set the STAGING_API_URL repository variable to the approved staging endpoint."
             exit 1
           fi
-          STATUS="$(curl -sk -o /dev/null -w '%{http_code}' "${STAGING_URL}/api/health" || true)"
+          if [[ ! "$STAGING_URL" =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?/?$ ]]; then
+            echo "ERROR: STAGING_API_URL must be an HTTPS origin."
+            exit 1
+          fi
+          STAGING_URL="${STAGING_URL%/}"
+          STATUS="$(curl --silent --show-error --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' "${STAGING_URL}/api/health" || true)"
           echo "Staging /api/health HTTP status: ${STATUS}"
           if [ "$STATUS" != "200" ]; then
             echo "ERROR: Staging health check failed with status ${STATUS}"
             exit 1
           fi
+
+      - name: Explain trusted staging verification for fork PRs
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: echo 'Staging verification runs separately in the trusted Staging Integration workflow. This fork job does not access staging configuration.'
 
   docker-build:
     name: Backend Docker Build
