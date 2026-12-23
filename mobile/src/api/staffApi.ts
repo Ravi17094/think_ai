@@ -15,7 +15,9 @@ export type RbacMatrix = {
   roles: string[];
   permissions: string[];
   grants: Record<string, string[]>;
-  inheritance?: Record<string, string | null>;
+  inheritance: string[];
+  overrides: Record<string, Record<string, 'allow' | 'deny'>>;
+  effective: Record<string, string[]>;
 };
 
 export type GradingSubmission = {
@@ -63,8 +65,16 @@ export function getRbacMatrix() {
     roles: response.roles as string[],
     permissions: response.permissions as string[],
     grants: response.grants as Record<string, string[]>,
-    inheritance: response.inheritance as Record<string, string | null> | undefined,
+    inheritance: Array.isArray(response.inheritance) ? response.inheritance as string[] : [],
+    overrides: (response.overrides ?? {}) as RbacMatrix['overrides'],
+    effective: (response.effective ?? {}) as RbacMatrix['effective'],
   }));
+}
+
+export function saveRbacOverride(role: string, permission: string, effect: 'allow' | 'deny' | null) {
+  return apiRequest(`/roles/${encodeURIComponent(role)}/overrides/${encodeURIComponent(permission)}`, {
+    method: 'PUT', body: { effect },
+  });
 }
 
 export function saveRbacPermission(role: string, permission: string, granted: boolean) {
