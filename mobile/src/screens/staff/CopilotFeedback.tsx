@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Text, ToastAndroid, View } from 'react-native';
 import { AppButton } from '@/components/common/AppButton';
-import { Field, Message, useLmsStyles } from '@/lms/ui';
+import { Message, useLmsStyles } from '@/lms/ui';
 
 type Feedback = { responseId: string; rating: 'up' | 'down'; comment?: string };
 type Props = { responseId: string; onSubmit: (feedback: Feedback) => Promise<void> };
@@ -10,8 +10,6 @@ type Props = { responseId: string; onSubmit: (feedback: Feedback) => Promise<voi
 // authenticated feedback endpoint when that endpoint is available.
 export function CopilotFeedback({ responseId, onSubmit }: Props) {
   const styles = useLmsStyles();
-  const [commentOpen, setCommentOpen] = useState(false);
-  const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
@@ -21,7 +19,7 @@ export function CopilotFeedback({ responseId, onSubmit }: Props) {
 
   useEffect(() => {
     responseRef.current = responseId; busyRef.current = false; generationRef.current += 1;
-    setCommentOpen(false); setComment(''); setBusy(false); setSubmitted(false); setError('');
+    setBusy(false); setSubmitted(false); setError('');
   }, [responseId]);
 
   useEffect(() => {
@@ -32,13 +30,11 @@ export function CopilotFeedback({ responseId, onSubmit }: Props) {
 
   async function send(rating: Feedback['rating']) {
     if (busyRef.current || submitted || !responseId) return;
-    const text = comment.trim();
-    if (text.length > 1000) { setError('Comment must be at most 1000 characters.'); return; }
     const requestedId = responseId;
     const generation = generationRef.current;
     busyRef.current = true; setBusy(true); setError('');
     try {
-      await onSubmit({ responseId: requestedId, rating, ...(rating === 'down' && text ? { comment: text } : {}) });
+      await onSubmit({ responseId: requestedId, rating });
       if (responseRef.current === requestedId && generationRef.current === generation) setSubmitted(true);
     } catch (cause) {
       if (responseRef.current === requestedId && generationRef.current === generation) {
@@ -61,12 +57,8 @@ export function CopilotFeedback({ responseId, onSubmit }: Props) {
     {submitted ? <Message text="Thank you for your feedback." /> : <>
       <View style={styles.row}>
         <AppButton title="Thumbs up" onPress={() => { void send('up'); }} disabled={busy || !responseId} variant="secondary" />
-        <AppButton title="Thumbs down" onPress={() => { setCommentOpen(true); setError(''); }} disabled={busy || !responseId} variant="secondary" />
+        <AppButton title="Thumbs down" onPress={() => { void send('down'); }} disabled={busy || !responseId} variant="secondary" />
       </View>
-      {commentOpen ? <>
-        <Field label="Optional feedback comment" value={comment} onChangeText={setComment} multiline maxLength={1000} editable={!busy} />
-        <AppButton title="Send feedback" onPress={() => { void send('down'); }} loading={busy} />
-      </> : null}
       {error ? <Message text={error} error /> : null}
     </>}
   </View>;

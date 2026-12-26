@@ -24,6 +24,7 @@
     "verify:lms-journey": "node lms/scripts/verify-learner-journey.js",
     "sample:certificate": "node lms/scripts/sample-certificate.js",
     "test:routes": "node --test --test-concurrency=1 liveStudioRoutes.test.js forumRoutes.test.js",
+    "test:notifications:db": "node scripts/test-notifications-db.js",
     "test:jest": "jest",
     "test:audit": "node --test auditLogService.test.js authFlow.test.js communityModeration.test.js discountCheckout.test.js",
     "test:param": "node --test lms/tests/*.test.js",
